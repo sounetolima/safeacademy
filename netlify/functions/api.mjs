@@ -224,6 +224,19 @@ export default async (req) => {
     return json({ catalog });
   }
 
+  if (action === "adminMoveLesson") {
+    const catalog = await getCatalog(s);
+    const m = catalog.modules.find((x) => x.id === data.moduleId);
+    const i = m ? m.lessons.findIndex((l) => l.id === data.lessonId) : -1;
+    if (i < 0) return json({ error: "Aula não encontrada" }, 404);
+    const j = data.direction === "up" ? i - 1 : i + 1;
+    if (j >= 0 && j < m.lessons.length) {
+      [m.lessons[i], m.lessons[j]] = [m.lessons[j], m.lessons[i]];
+      await saveCatalog(s, catalog);
+    }
+    return json({ catalog });
+  }
+
   if (action === "adminDeleteLesson") {
     const catalog = await getCatalog(s);
     const m = catalog.modules.find((x) => x.id === data.moduleId);

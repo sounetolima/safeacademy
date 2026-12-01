@@ -232,7 +232,11 @@ function renderAdminModules() {
       <p>${esc(m.description)}</p>
       <div class="meta">${m.lessons.length} aula(s)</div>
       <ul style="margin:0;padding-left:18px;font-size:.9rem">
-        ${m.lessons.map((l) => `<li>${esc(l.title)} <button class="ghost" data-edit="${l.id}" style="padding:2px 8px;font-size:.8rem">editar</button> <button class="danger" data-del="${l.id}" style="padding:2px 8px;font-size:.8rem">excluir</button></li>`).join("")}
+        ${m.lessons.map((l, i) => `<li>${i + 1}. ${esc(l.title)}
+          <button class="ghost" data-up="${l.id}" title="Mover para cima" ${i === 0 ? "disabled" : ""} style="padding:2px 8px;font-size:.8rem">↑</button>
+          <button class="ghost" data-down="${l.id}" title="Mover para baixo" ${i === m.lessons.length - 1 ? "disabled" : ""} style="padding:2px 8px;font-size:.8rem">↓</button>
+          <button class="ghost" data-edit="${l.id}" style="padding:2px 8px;font-size:.8rem">editar</button>
+          <button class="danger" data-del="${l.id}" style="padding:2px 8px;font-size:.8rem">excluir</button></li>`).join("")}
       </ul>
       <div class="actions">
         <button data-add>+ Aula</button>
@@ -255,6 +259,12 @@ function renderAdminModules() {
     card.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => {
       openLessonEditor(m.id, m.lessons.find((l) => l.id === b.dataset.edit));
     });
+    const move = (id, direction) => async () => {
+      const r = await api("adminMoveLesson", { moduleId: m.id, lessonId: id, direction });
+      catalog = r.catalog; renderAdminModules();
+    };
+    card.querySelectorAll("[data-up]").forEach((b) => b.onclick = move(b.dataset.up, "up"));
+    card.querySelectorAll("[data-down]").forEach((b) => b.onclick = move(b.dataset.down, "down"));
     card.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
       if (!confirm("Excluir esta aula?")) return;
       const r = await api("adminDeleteLesson", { moduleId: m.id, lessonId: b.dataset.del });
@@ -317,7 +327,7 @@ function openLessonEditor(moduleId, lesson) {
   const form = $("#form-lesson");
   form.reset();
   form.moduleId.value = moduleId;
-  form.id.value = lesson?.id || "";
+  form.elements.namedItem("lessonId").value = lesson?.id || "";
   form.title.value = lesson?.title || "";
   form.videoUrl.value = lesson?.videoUrl || "";
   form.minutes.value = lesson?.minutes ?? 30;
@@ -348,7 +358,7 @@ $("#form-lesson").addEventListener("submit", async (e) => {
   try {
     const r = await api("adminSaveLesson", {
       moduleId: f.moduleId.value,
-      id: f.id.value || undefined,
+      id: f.elements.namedItem("lessonId").value || undefined,
       title: f.title.value,
       videoUrl: f.videoUrl.value,
       minutes: f.minutes.value,
