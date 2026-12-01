@@ -76,7 +76,7 @@ async function loadStudent() {
 }
 let progress = { watched: {}, pre: {}, post: {} };
 
-const lessonDone = (l) => !!progress.watched[l.id] && !!progress.post[l.id]?.passed;
+const lessonDone = (l) => !!progress.watched[l.id] && (!l.quiz || !!progress.post[l.id]?.passed);
 const moduleStats = (m) => {
   const done = m.lessons.filter(lessonDone).length;
   return { done, total: m.lessons.length, pct: m.lessons.length ? Math.round((done / m.lessons.length) * 100) : 0 };
@@ -121,19 +121,20 @@ function openModule(moduleId) {
     const pre = progress.pre[l.id];
     const post = progress.post[l.id];
     const passed = !!post?.passed;
+    const done = watched && (!l.quiz || passed);
     const card = document.createElement("div");
     card.className = "card lesson";
     card.innerHTML = `
       <div class="lesson-head">
         <h2>${esc(l.title)}</h2>
-        <span class="badge ${passed && watched ? "done" : ""}">${passed && watched ? "Concluída" : "Em andamento"}</span>
+        <span class="badge ${done ? "done" : ""}">${done ? "Concluída" : "Em andamento"}</span>
       </div>
       <div class="steps">
         <span class="step ${watched ? "ok" : ""}">1. Aula ${watched ? "assistida" : "pendente"}${l.minutes ? " · " + l.minutes + " min" : ""}</span>
         ${l.preQuiz ? `<span class="step ${pre ? "ok" : ""}">2. Pré-teste ${pre ? Math.round(pre.bestScore * 100) + "%" : "pendente"}</span>` : ""}
-        <span class="step ${passed ? "ok" : ""}">3. Pós-teste ${passed ? "aprovado" : post ? `${post.attempts}/3 tentativas` : "pendente"}</span>
+        ${l.quiz ? `<span class="step ${passed ? "ok" : ""}">3. Pós-teste ${passed ? "aprovado" : post ? `${post.attempts}/3 tentativas` : "pendente"}</span>` : ""}
       </div>
-      ${l.videoUrl ? `<video controls preload="metadata" src="${esc(l.videoUrl)}"></video>` : `<p class="muted">Vídeo ainda não publicado.</p>`}
+      ${videoHtml(l.videoUrl)}
       <div class="row-inline"></div>`;
     const actions = card.querySelector(".row-inline");
 
@@ -142,11 +143,19 @@ function openModule(moduleId) {
       progress = r.progress; openModule(moduleId); renderModules();
     });
     if (!pre && l.preQuiz) addBtn(actions, "Fazer pré-teste", "ghost", () => openQuiz(l, "pre"));
-    if (!passed && watched && (!post || post.attempts < 3))
+    if (l.quiz && !passed && watched && (!post || post.attempts < 3))
       addBtn(actions, post ? "Refazer pós-teste" : "Fazer pós-teste", "", () => openQuiz(l, "post"));
     list.append(card);
   });
   show("view-lessons");
+}
+
+// Aceita link do Google Drive (ou Meet gravado no Drive) e converte para player embutido
+function videoHtml(url) {
+  if (!url) return `<p class="muted">Vídeo ainda não publicado.</p>`;
+  const drive = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([\w-]+)/);
+  if (drive) return `<iframe src="https://drive.google.com/file/d/${drive[1]}/preview" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+  return `<video controls preload="metadata" src="${esc(url)}"></video>`;
 }
 
 function addBtn(parent, label, cls, onclick) {
@@ -301,7 +310,7 @@ function readQuestions(box) {
   });
   return quiz;
 }
-function questionBlock(_i, q) {
+function questionBlock(i, q) {
   const uid = ++qSeq; // nome único do grupo de rádio, mesmo após remover perguntas
   const fs = document.createElement("fieldset");
   fs.className = "question";
@@ -336,11 +345,18 @@ function openLessonEditor(moduleId, lesson) {
   const hasPre = !!lesson?.preQuiz;
   $("#has-pretest").checked = hasPre;
   $("#pre-box").classList.toggle("hidden", !hasPre);
+  const hasPost = !!lesson?.quiz;
+  $("#has-posttest").checked = hasPost;
+  $("#post-box").classList.toggle("hidden", !hasPost);
   renderQuestions($("#pre-questions"), lesson?.preQuiz);
   renderQuestions($("#post-questions"), lesson?.quiz);
   $("#lesson-modal").classList.remove("hidden");
 }
 
+$("#has-posttest").addEventListener("change", (e) => {
+  $("#post-box").classList.toggle("hidden", !e.target.checked);
+  if (e.target.checked && !$("#post-questions").children.length) renderQuestions($("#post-questions"), null);
+});
 $("#has-pretest").addEventListener("change", (e) => {
   $("#pre-box").classList.toggle("hidden", !e.target.checked);
   if (e.target.checked && !$("#pre-questions").children.length) renderQuestions($("#pre-questions"), null);
@@ -364,7 +380,8 @@ $("#form-lesson").addEventListener("submit", async (e) => {
       minutes: f.minutes.value,
       hasPreTest,
       preQuiz: hasPreTest ? readQuestions($("#pre-questions")) : [],
-      quiz: readQuestions($("#post-questions")),
+      hasPostTest: $("#has-posttest").checked,
+      quiz: $("#has-posttest").checked ? readQuestions($("#post-questions")) : [],
     });
     catalog = r.catalog;
     $("#lesson-modal").classList.add("hidden");

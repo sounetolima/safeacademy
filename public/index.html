@@ -132,10 +132,12 @@
             </div>
           </div>
           <div class="col">
-            <strong>Pós-teste (obrigatório)</strong>
-            <p class="muted small">Aprovação com 90% ou mais, até 3 tentativas.</p>
-            <div id="post-questions"></div>
-            <button type="button" class="ghost" data-add-q="post">+ Adicionar pergunta</button>
+            <label class="toggle"><input type="checkbox" id="has-posttest"> <strong>Criar pós-teste</strong></label>
+            <p class="muted small">Opcional. Aprovação com 90% ou mais, até 3 tentativas.</p>
+            <div id="post-box" class="hidden">
+              <div id="post-questions"></div>
+              <button type="button" class="ghost" data-add-q="post">+ Adicionar pergunta</button>
+            </div>
           </div>
         </div>
         <p class="error" id="lesson-msg"></p>

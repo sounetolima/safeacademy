@@ -64,15 +64,15 @@ const studentCatalog = (c) => ({
       minutes: l.minutes,
       videoUrl: l.videoUrl,
       preQuiz: l.preQuiz ? l.preQuiz.map((q) => ({ q: q.q, options: q.options })) : null,
-      quiz: l.quiz.map((q) => ({ q: q.q, options: q.options })),
+      quiz: l.quiz ? l.quiz.map((q) => ({ q: q.q, options: q.options })) : null,
     })),
   })),
 });
 
 const emptyProgress = () => ({ watched: {}, pre: {}, post: {} });
 
-// Lição conta como concluída: assistida + pós-teste aprovado
-const lessonDone = (p, lessonId) => !!p.watched[lessonId] && !!p.post[lessonId]?.passed;
+// Aula concluída: assistida e, se houver pós-teste, aprovado nele
+const lessonDone = (p, l) => !!p.watched[l.id] && (!l.quiz || !!p.post[l.id]?.passed);
 
 // Valida uma lista de perguntas (pré-teste ou pós-teste)
 const cleanQuestions = (list, label) => {
@@ -100,7 +100,7 @@ const cleanLesson = (d, existing) => {
     minutes: Number(d.minutes) || 0,
     videoUrl: String(d.videoUrl || "").trim(),
     preQuiz: d.hasPreTest ? cleanQuestions(d.preQuiz, "Pré-teste") : null,
-    quiz: cleanQuestions(d.quiz, "Pós-teste"),
+    quiz: d.hasPostTest ? cleanQuestions(d.quiz, "Pós-teste") : null,
   };
 };
 
@@ -156,7 +156,7 @@ export default async (req) => {
     const phase = data.phase;
     if (phase !== "pre" && phase !== "post") return json({ error: "Fase inválida" }, 400);
     const questions = phase === "pre" ? lesson.preQuiz : lesson.quiz;
-    if (!questions) return json({ error: "Esta aula não tem pré-teste." }, 400);
+    if (!questions) return json({ error: phase === "pre" ? "Esta aula não tem pré-teste." : "Esta aula não tem pós-teste." }, 400);
     if (!Array.isArray(data.answers) || data.answers.length !== questions.length)
       return json({ error: "Respostas incompletas" }, 400);
 
@@ -254,7 +254,7 @@ export default async (req) => {
       const u = await s.get(b.key, { type: "json" });
       const crm = b.key.split("/")[1];
       const p = (await s.get(`progress/${crm}`, { type: "json" })) || emptyProgress();
-      const done = lessons.filter((l) => lessonDone(p, l.id)).length;
+      const done = lessons.filter((l) => lessonDone(p, l)).length;
       users.push({
         crm,
         name: u.name,
