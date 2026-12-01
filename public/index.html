@@ -122,9 +122,22 @@
           <label class="grow">Link do vídeo<input name="videoUrl" placeholder="https://..."></label>
           <label>Duração (min)<input name="minutes" type="number" min="0" value="30"></label>
         </div>
-        <h3>Perguntas do teste (usadas no pré e no pós-teste)</h3>
-        <div id="questions"></div>
-        <button type="button" class="ghost" id="add-question">+ Adicionar pergunta</button>
+        <div class="two-cols">
+          <div class="col">
+            <label class="toggle"><input type="checkbox" id="has-pretest"> <strong>Criar pré-teste</strong></label>
+            <p class="muted small">Opcional. Mede o conhecimento antes da aula.</p>
+            <div id="pre-box" class="hidden">
+              <div id="pre-questions"></div>
+              <button type="button" class="ghost" data-add-q="pre">+ Adicionar pergunta</button>
+            </div>
+          </div>
+          <div class="col">
+            <strong>Pós-teste (obrigatório)</strong>
+            <p class="muted small">Aprovação com 90% ou mais, até 3 tentativas.</p>
+            <div id="post-questions"></div>
+            <button type="button" class="ghost" data-add-q="post">+ Adicionar pergunta</button>
+          </div>
+        </div>
         <p class="error" id="lesson-msg"></p>
         <div class="row-inline end">
           <button type="button" class="ghost" id="lesson-cancel">Cancelar</button>

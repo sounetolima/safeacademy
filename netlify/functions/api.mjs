@@ -63,6 +63,7 @@ const studentCatalog = (c) => ({
       title: l.title,
       minutes: l.minutes,
       videoUrl: l.videoUrl,
+      preQuiz: l.preQuiz ? l.preQuiz.map((q) => ({ q: q.q, options: q.options })) : null,
       quiz: l.quiz.map((q) => ({ q: q.q, options: q.options })),
     })),
   })),
@@ -73,27 +74,33 @@ const emptyProgress = () => ({ watched: {}, pre: {}, post: {} });
 // Lição conta como concluída: assistida + pós-teste aprovado
 const lessonDone = (p, lessonId) => !!p.watched[lessonId] && !!p.post[lessonId]?.passed;
 
-// Normaliza uma aula vinda do painel
-const cleanLesson = (d, existing) => {
-  const title = String(d.title || "").trim();
-  const quiz = (d.quiz || []).map((q) => ({
+// Valida uma lista de perguntas (pré-teste ou pós-teste)
+const cleanQuestions = (list, label) => {
+  const quiz = (list || []).map((q) => ({
     q: String(q.q || "").trim(),
     options: (q.options || []).map((o) => String(o).trim()),
     answer: Number(q.answer),
   }));
-  if (!title) throw new Error("Informe o título da aula.");
-  if (!quiz.length) throw new Error("A aula precisa de pelo menos uma pergunta.");
+  if (!quiz.length) throw new Error(`${label}: adicione pelo menos uma pergunta.`);
   quiz.forEach((q, i) => {
-    if (!q.q) throw new Error(`Pergunta ${i + 1} está vazia.`);
-    if (q.options.length < 2 || q.options.some((o) => !o)) throw new Error(`Pergunta ${i + 1}: preencha todas as alternativas.`);
-    if (!(q.answer >= 0 && q.answer < q.options.length)) throw new Error(`Pergunta ${i + 1}: marque a resposta correta.`);
+    if (!q.q) throw new Error(`${label}, pergunta ${i + 1}: texto vazio.`);
+    if (q.options.length < 2 || q.options.some((o) => !o)) throw new Error(`${label}, pergunta ${i + 1}: preencha todas as alternativas.`);
+    if (!(q.answer >= 0 && q.answer < q.options.length)) throw new Error(`${label}, pergunta ${i + 1}: marque a resposta correta.`);
   });
+  return quiz;
+};
+
+// Normaliza uma aula vinda do painel. O pré-teste é opcional.
+const cleanLesson = (d, existing) => {
+  const title = String(d.title || "").trim();
+  if (!title) throw new Error("Informe o título da aula.");
   return {
     id: existing?.id || crypto.randomUUID(),
     title,
     minutes: Number(d.minutes) || 0,
     videoUrl: String(d.videoUrl || "").trim(),
-    quiz,
+    preQuiz: d.hasPreTest ? cleanQuestions(d.preQuiz, "Pré-teste") : null,
+    quiz: cleanQuestions(d.quiz, "Pós-teste"),
   };
 };
 
@@ -148,11 +155,13 @@ export default async (req) => {
 
     const phase = data.phase;
     if (phase !== "pre" && phase !== "post") return json({ error: "Fase inválida" }, 400);
-    if (!Array.isArray(data.answers) || data.answers.length !== lesson.quiz.length)
+    const questions = phase === "pre" ? lesson.preQuiz : lesson.quiz;
+    if (!questions) return json({ error: "Esta aula não tem pré-teste." }, 400);
+    if (!Array.isArray(data.answers) || data.answers.length !== questions.length)
       return json({ error: "Respostas incompletas" }, 400);
 
-    const correct = lesson.quiz.filter((q, i) => data.answers[i] === q.answer).length;
-    const score = correct / lesson.quiz.length;
+    const correct = questions.filter((q, i) => data.answers[i] === q.answer).length;
+    const score = correct / questions.length;
     const record = p[phase][lesson.id] || { attempts: 0, bestScore: 0, passed: false, history: [] };
 
     if (phase === "pre") {
@@ -169,7 +178,7 @@ export default async (req) => {
     if (phase === "post") record.passed = score >= PASS_SCORE;
     p[phase][lesson.id] = record;
     await s.setJSON(key, p);
-    return json({ score, correct, total: lesson.quiz.length, passed: phase === "post" ? record.passed : null, progress: p });
+    return json({ score, correct, total: questions.length, passed: phase === "post" ? record.passed : null, progress: p });
   }
 
   // ---------- Administrador ----------

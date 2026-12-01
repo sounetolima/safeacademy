@@ -130,7 +130,7 @@ function openModule(moduleId) {
       </div>
       <div class="steps">
         <span class="step ${watched ? "ok" : ""}">1. Aula ${watched ? "assistida" : "pendente"}${l.minutes ? " · " + l.minutes + " min" : ""}</span>
-        <span class="step ${pre ? "ok" : ""}">2. Pré-teste ${pre ? Math.round(pre.bestScore * 100) + "%" : "pendente"}</span>
+        ${l.preQuiz ? `<span class="step ${pre ? "ok" : ""}">2. Pré-teste ${pre ? Math.round(pre.bestScore * 100) + "%" : "pendente"}</span>` : ""}
         <span class="step ${passed ? "ok" : ""}">3. Pós-teste ${passed ? "aprovado" : post ? `${post.attempts}/3 tentativas` : "pendente"}</span>
       </div>
       ${l.videoUrl ? `<video controls preload="metadata" src="${esc(l.videoUrl)}"></video>` : `<p class="muted">Vídeo ainda não publicado.</p>`}
@@ -141,7 +141,7 @@ function openModule(moduleId) {
       const r = await api("markWatched", { lessonId: l.id });
       progress = r.progress; openModule(moduleId); renderModules();
     });
-    if (!pre) addBtn(actions, "Fazer pré-teste", "ghost", () => openQuiz(l, "pre"));
+    if (!pre && l.preQuiz) addBtn(actions, "Fazer pré-teste", "ghost", () => openQuiz(l, "pre"));
     if (!passed && watched && (!post || post.attempts < 3))
       addBtn(actions, post ? "Refazer pós-teste" : "Fazer pós-teste", "", () => openQuiz(l, "post"));
     list.append(card);
@@ -165,7 +165,8 @@ function openQuiz(lesson, phase) {
   $("#quiz-result").className = "result";
   const form = $("#quiz-form");
   form.innerHTML = "";
-  lesson.quiz.forEach((q, i) => {
+  const questions = phase === "pre" ? lesson.preQuiz : lesson.quiz;
+  questions.forEach((q, i) => {
     const fs = document.createElement("fieldset");
     fs.className = "question";
     fs.innerHTML = `<legend>${i + 1}. ${esc(q.q)}</legend>` +
@@ -181,7 +182,8 @@ $("#quiz-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const { lesson, phase, moduleId } = quizCtx;
   const fd = new FormData(e.target);
-  const answers = lesson.quiz.map((_, i) => Number(fd.get("q" + i)));
+  const count = (phase === "pre" ? lesson.preQuiz : lesson.quiz).length;
+  const answers = Array.from({ length: count }, (_, i) => Number(fd.get("q" + i)));
   try {
     const r = await api("submitQuiz", { lessonId: lesson.id, phase, answers });
     progress = r.progress;
@@ -276,6 +278,19 @@ $("#form-module").addEventListener("submit", async (e) => {
 
 // Editor de aula
 let qSeq = 0;
+function renderQuestions(box, list) {
+  box.innerHTML = "";
+  (list?.length ? list : [null]).forEach((q, i) => box.append(questionBlock(i, q)));
+}
+function readQuestions(box) {
+  const quiz = [];
+  box.querySelectorAll("fieldset.question").forEach((fs) => {
+    const options = Array.from(fs.querySelectorAll("[data-opt]")).map((el) => el.value.trim());
+    const checked = fs.querySelector('input[type="radio"]:checked');
+    quiz.push({ q: fs.querySelector("[data-q]").value.trim(), options, answer: checked ? Number(checked.value) : -1 });
+  });
+  return quiz;
+}
 function questionBlock(_i, q) {
   const uid = ++qSeq; // nome único do grupo de rádio, mesmo após remover perguntas
   const fs = document.createElement("fieldset");
@@ -308,32 +323,28 @@ function openLessonEditor(moduleId, lesson) {
   form.minutes.value = lesson?.minutes ?? 30;
   $("#lesson-modal-title").textContent = lesson ? "Editar aula" : "Nova aula";
   $("#lesson-msg").textContent = "";
-  const box = $("#questions");
-  box.innerHTML = "";
-  const qs = lesson?.quiz?.length ? lesson.quiz : [null];
-  qs.forEach((q, i) => box.append(questionBlock(i, q)));
+  const hasPre = !!lesson?.preQuiz;
+  $("#has-pretest").checked = hasPre;
+  $("#pre-box").classList.toggle("hidden", !hasPre);
+  renderQuestions($("#pre-questions"), lesson?.preQuiz);
+  renderQuestions($("#post-questions"), lesson?.quiz);
   $("#lesson-modal").classList.remove("hidden");
 }
 
-$("#add-question").addEventListener("click", () => {
-  const box = $("#questions");
-  box.append(questionBlock(box.children.length, null));
+$("#has-pretest").addEventListener("change", (e) => {
+  $("#pre-box").classList.toggle("hidden", !e.target.checked);
+  if (e.target.checked && !$("#pre-questions").children.length) renderQuestions($("#pre-questions"), null);
 });
+document.querySelectorAll("[data-add-q]").forEach((b) => b.addEventListener("click", () => {
+  const box = $(b.dataset.addQ === "pre" ? "#pre-questions" : "#post-questions");
+  box.append(questionBlock(box.children.length, null));
+}));
 $("#lesson-cancel").addEventListener("click", () => $("#lesson-modal").classList.add("hidden"));
 
 $("#form-lesson").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
-  const quiz = [];
-  $("#questions").querySelectorAll("fieldset.question").forEach((fs) => {
-    const options = Array.from(fs.querySelectorAll("[data-opt]")).map((el) => el.value.trim());
-    const checked = fs.querySelector('input[type="radio"]:checked');
-    quiz.push({
-      q: fs.querySelector("[data-q]").value.trim(),
-      options,
-      answer: checked ? Number(checked.value) : -1,
-    });
-  });
+  const hasPreTest = $("#has-pretest").checked;
   try {
     const r = await api("adminSaveLesson", {
       moduleId: f.moduleId.value,
@@ -341,7 +352,9 @@ $("#form-lesson").addEventListener("submit", async (e) => {
       title: f.title.value,
       videoUrl: f.videoUrl.value,
       minutes: f.minutes.value,
-      quiz,
+      hasPreTest,
+      preQuiz: hasPreTest ? readQuestions($("#pre-questions")) : [],
+      quiz: readQuestions($("#post-questions")),
     });
     catalog = r.catalog;
     $("#lesson-modal").classList.add("hidden");

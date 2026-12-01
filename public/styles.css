@@ -88,3 +88,10 @@ th { color: var(--muted); font-weight: 600; }
 .question label.opt { flex-direction: row; align-items: center; font-weight: normal; }
 .question .opt-row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
 .question .opt-row input[type=text] { flex: 1; }
+
+.two-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.two-cols .col { display: flex; flex-direction: column; gap: 8px; }
+.toggle { flex-direction: row; align-items: center; gap: 8px; }
+.toggle input { width: auto; }
+.small { font-size: .85rem; margin: 0; }
+@media (max-width: 680px) { .two-cols { grid-template-columns: 1fr; } }
