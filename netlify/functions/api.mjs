@@ -6,8 +6,9 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
 const PASS_SCORE = 0.9;
 const MAX_POST_ATTEMPTS = 3;
 const TWELVE_HOURS = 12 * 60 * 60 * 1000;
+const MAX_HEARTBEAT_SECONDS = 30; // cada chamada conta no máximo 30 s de permanência
 
-// consistency "strong": leituras logo após uma gravação refletem a mudança (evita módulo/aula que "volta")
+// consistency "strong": leituras logo após uma gravação refletem a mudança
 const store = () => getStore({ name: "safeacademy", consistency: "strong" });
 
 const json = (body, status = 200) =>
@@ -50,8 +51,16 @@ const normalizeCrm = (crm) => String(crm || "").replace(/\D/g, "");
 const EMPTY_CATALOG = { modules: [] };
 const getCatalog = async (s) => (await s.get("catalog", { type: "json" })) || EMPTY_CATALOG;
 const saveCatalog = (s, c) => s.setJSON("catalog", c);
-const allLessons = (c) => c.modules.flatMap((m) => m.lessons.map((l) => ({ ...l, moduleId: m.id })));
+const allLessons = (c) => c.modules.flatMap((m) => m.lessons.map((l) => ({ ...l, moduleId: m.id, moduleTitle: m.title })));
 const findLesson = (c, id) => allLessons(c).find((l) => l.id === id);
+
+const emptyProgress = () => ({ watched: {}, time: {}, pre: {}, post: {}, forms: {} });
+
+// Aula concluída: assistida + formulário (se houver) + pós-teste aprovado (se houver)
+const lessonDone = (p, l) =>
+  !!p.watched[l.id] &&
+  (!l.form || !!p.forms[l.id]) &&
+  (!l.quiz || !!p.post[l.id]?.passed);
 
 // Versão para o aluno: sem gabarito
 const studentCatalog = (c) => ({
@@ -64,18 +73,19 @@ const studentCatalog = (c) => ({
       title: l.title,
       minutes: l.minutes,
       videoUrl: l.videoUrl,
+      minWatchMinutes: l.minWatchMinutes || 0,
+      form: l.form
+        ? l.form.mode === "google"
+          ? { mode: "google", url: l.form.url }
+          : { mode: "internal", questions: l.form.questions.map((q) => ({ q: q.q, type: q.type, options: q.options })) }
+        : null,
       preQuiz: l.preQuiz ? l.preQuiz.map((q) => ({ q: q.q, options: q.options })) : null,
       quiz: l.quiz ? l.quiz.map((q) => ({ q: q.q, options: q.options })) : null,
     })),
   })),
 });
 
-const emptyProgress = () => ({ watched: {}, pre: {}, post: {} });
-
-// Aula concluída: assistida e, se houver pós-teste, aprovado nele
-const lessonDone = (p, l) => !!p.watched[l.id] && (!l.quiz || !!p.post[l.id]?.passed);
-
-// Valida uma lista de perguntas (pré-teste ou pós-teste)
+// ---------- Validação ----------
 const cleanQuestions = (list, label) => {
   const quiz = (list || []).map((q) => ({
     q: String(q.q || "").trim(),
@@ -91,7 +101,29 @@ const cleanQuestions = (list, label) => {
   return quiz;
 };
 
-// Normaliza uma aula vinda do painel. O pré-teste é opcional.
+// Formulário da aula: "none", "google" (link do Google Forms) ou "internal" (criado no site)
+const cleanForm = (f) => {
+  if (!f || !f.mode || f.mode === "none") return null;
+  if (f.mode === "google") {
+    const url = String(f.url || "").trim();
+    if (!/^https:\/\/docs\.google\.com\/forms\//.test(url))
+      throw new Error("O link precisa ser de um Google Forms (docs.google.com/forms/...).");
+    return { mode: "google", url };
+  }
+  const questions = (f.questions || []).map((q) => {
+    const type = q.type === "escolha" ? "escolha" : "texto";
+    const options = type === "escolha" ? String(q.options || "").split("|").map((o) => o.trim()).filter(Boolean) : [];
+    return { q: String(q.q || "").trim(), type, options };
+  });
+  if (!questions.length) throw new Error("O formulário precisa de pelo menos uma pergunta.");
+  questions.forEach((q, i) => {
+    if (!q.q) throw new Error(`Formulário, pergunta ${i + 1}: texto vazio.`);
+    if (q.type === "escolha" && q.options.length < 2)
+      throw new Error(`Formulário, pergunta ${i + 1}: informe pelo menos 2 opções separadas por |.`);
+  });
+  return { mode: "internal", questions };
+};
+
 const cleanLesson = (d, existing) => {
   const title = String(d.title || "").trim();
   if (!title) throw new Error("Informe o título da aula.");
@@ -100,9 +132,26 @@ const cleanLesson = (d, existing) => {
     title,
     minutes: Number(d.minutes) || 0,
     videoUrl: String(d.videoUrl || "").trim(),
+    minWatchMinutes: Math.max(0, Math.round(Number(d.minWatchMinutes) || 0)),
+    form: cleanForm(d.form),
     preQuiz: d.hasPreTest ? cleanQuestions(d.preQuiz, "Pré-teste") : null,
     quiz: d.hasPostTest ? cleanQuestions(d.quiz, "Pós-teste") : null,
   };
+};
+
+const cleanAnswers = (questions, answers) => {
+  if (!Array.isArray(answers) || answers.length !== questions.length) throw new Error("Respostas incompletas");
+  return questions.map((q, i) => {
+    const v = answers[i];
+    if (q.type === "escolha") {
+      const idx = Number(v);
+      if (!(idx >= 0 && idx < q.options.length)) throw new Error(`Pergunta ${i + 1}: escolha uma opção.`);
+      return q.options[idx];
+    }
+    const text = String(v || "").trim();
+    if (!text) throw new Error(`Pergunta ${i + 1}: responda.`);
+    return text.slice(0, 2000);
+  });
 };
 
 export default async (req) => {
@@ -129,9 +178,7 @@ export default async (req) => {
   if (!auth) return json({ error: "Sessão expirada. Entre novamente." }, 401);
 
   // ---------- Aluno ----------
-  if (action === "catalog") {
-    return json({ catalog: studentCatalog(await getCatalog(s)) });
-  }
+  if (action === "catalog") return json({ catalog: studentCatalog(await getCatalog(s)) });
 
   if (action === "progress") {
     if (auth.role !== "user") return json({ error: "Acesso negado" }, 403);
@@ -139,27 +186,68 @@ export default async (req) => {
     return json({ progress: p });
   }
 
-  if (action === "markWatched" || action === "submitQuiz") {
+  // Tempo de permanência na aula: o navegador envia a cada 15 s, com a aba visível
+  if (action === "heartbeat") {
     if (auth.role !== "user") return json({ error: "Acesso negado" }, 403);
-    const catalog = await getCatalog(s);
-    const lesson = findLesson(catalog, data.lessonId);
+    const lesson = findLesson(await getCatalog(s), data.lessonId);
     if (!lesson) return json({ error: "Aula não encontrada" }, 404);
+    const key = `progress/${auth.sub}`;
+    const p = (await s.get(key, { type: "json" })) || emptyProgress();
+    const add = Math.min(Math.max(Number(data.seconds) || 0, 0), MAX_HEARTBEAT_SECONDS);
+    p.time[lesson.id] = (p.time[lesson.id] || 0) + add;
+    await s.setJSON(key, p);
+    return json({ progress: p });
+  }
 
+  if (["markWatched", "submitForm", "markFormDone", "submitQuiz"].includes(action)) {
+    if (auth.role !== "user") return json({ error: "Acesso negado" }, 403);
+    const lesson = findLesson(await getCatalog(s), data.lessonId);
+    if (!lesson) return json({ error: "Aula não encontrada" }, 404);
     const key = `progress/${auth.sub}`;
     const p = (await s.get(key, { type: "json" })) || emptyProgress();
 
+    // Etapa 1 — concluir a aula só depois do tempo mínimo (trava no servidor)
     if (action === "markWatched") {
+      const required = (lesson.minWatchMinutes || 0) * 60;
+      const spent = p.time[lesson.id] || 0;
+      if (spent < required) {
+        const falta = Math.ceil((required - spent) / 60);
+        return json({ error: `Ainda faltam ${falta} min de aula para liberar o próximo passo.` }, 400);
+      }
       p.watched[lesson.id] = p.watched[lesson.id] || new Date().toISOString();
       await s.setJSON(key, p);
       return json({ progress: p });
     }
 
+    if (!p.watched[lesson.id]) return json({ error: "Conclua a aula antes deste passo." }, 400);
+
+    // Etapa 2 — formulário criado no site
+    if (action === "submitForm") {
+      if (!lesson.form || lesson.form.mode !== "internal") return json({ error: "Esta aula não tem formulário no site." }, 400);
+      if (p.forms[lesson.id]) return json({ error: "Formulário já enviado." }, 400);
+      const answers = cleanAnswers(lesson.form.questions, data.answers);
+      p.forms[lesson.id] = { at: new Date().toISOString(), answers };
+      await s.setJSON(key, p);
+      return json({ progress: p });
+    }
+
+    // Etapa 2 — Google Forms: o aluno confirma que preencheu (o Forms guarda as respostas)
+    if (action === "markFormDone") {
+      if (!lesson.form || lesson.form.mode !== "google") return json({ error: "Esta aula não usa Google Forms." }, 400);
+      p.forms[lesson.id] = p.forms[lesson.id] || { at: new Date().toISOString(), external: true };
+      await s.setJSON(key, p);
+      return json({ progress: p });
+    }
+
+    // Etapa 3 — testes
     const phase = data.phase;
     if (phase !== "pre" && phase !== "post") return json({ error: "Fase inválida" }, 400);
     const questions = phase === "pre" ? lesson.preQuiz : lesson.quiz;
     if (!questions) return json({ error: phase === "pre" ? "Esta aula não tem pré-teste." : "Esta aula não tem pós-teste." }, 400);
     if (!Array.isArray(data.answers) || data.answers.length !== questions.length)
       return json({ error: "Respostas incompletas" }, 400);
+    if (phase === "post" && lesson.form && !p.forms[lesson.id])
+      return json({ error: "Preencha o formulário antes do pós-teste." }, 400);
 
     const correct = questions.filter((q, i) => data.answers[i] === q.answer).length;
     const score = correct / questions.length;
@@ -168,7 +256,6 @@ export default async (req) => {
     if (phase === "pre") {
       if (record.attempts >= 1) return json({ error: "O pré-teste tem uma tentativa só." }, 400);
     } else {
-      if (!p.watched[lesson.id]) return json({ error: "Assista à aula antes do pós-teste." }, 400);
       if (record.passed) return json({ error: "Você já foi aprovado nesta aula." }, 400);
       if (record.attempts >= MAX_POST_ATTEMPTS) return json({ error: "Limite de tentativas atingido." }, 400);
     }
@@ -185,9 +272,7 @@ export default async (req) => {
   // ---------- Administrador ----------
   if (auth.role !== "admin") return json({ error: "Acesso restrito ao administrador" }, 403);
 
-  if (action === "adminCatalog") {
-    return json({ catalog: await getCatalog(s) });
-  }
+  if (action === "adminCatalog") return json({ catalog: await getCatalog(s) });
 
   if (action === "adminSaveModule") {
     const catalog = await getCatalog(s);
@@ -246,9 +331,8 @@ export default async (req) => {
     return json({ catalog });
   }
 
-  if (action === "adminReport") {
-    const catalog = await getCatalog(s);
-    const lessons = allLessons(catalog);
+  if (action === "adminReport" || action === "adminResponses") {
+    const lessons = allLessons(await getCatalog(s));
     const { blobs } = await s.list({ prefix: "users/" });
     const users = [];
     for (const b of blobs) {
@@ -261,14 +345,31 @@ export default async (req) => {
         name: u.name,
         progressPct: lessons.length ? Math.round((done / lessons.length) * 100) : 0,
         lessons: lessons.map((l) => ({
+          lessonId: l.id,
           lesson: l.title,
+          module: l.moduleTitle,
           watched: !!p.watched[l.id],
+          watchedAt: p.watched[l.id] || null,
+          watchedMinutes: Math.round(((p.time[l.id] || 0) / 60) * 10) / 10,
+          requiredMinutes: l.minWatchMinutes || 0,
+          form: l.form ? (p.forms[l.id] ? "respondido" : "pendente") : "—",
           pre: p.pre[l.id]?.bestScore ?? null,
           postPassed: !!p.post[l.id]?.passed,
           postAttempts: p.post[l.id]?.attempts ?? 0,
         })),
+        responses: lessons
+          .filter((l) => l.form?.mode === "internal" && p.forms[l.id])
+          .map((l) => ({
+            lessonId: l.id,
+            lesson: l.title,
+            module: l.moduleTitle,
+            at: p.forms[l.id].at,
+            questions: l.form.questions.map((q) => q.q),
+            answers: p.forms[l.id].answers || [],
+          })),
       });
     }
+    if (action === "adminResponses") return json({ users });
     return json({ users, lessons: lessons.map((l) => ({ id: l.id, title: l.title })) });
   }
 

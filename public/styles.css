@@ -95,3 +95,16 @@ th { color: var(--muted); font-weight: 600; }
 .toggle input { width: auto; }
 .small { font-size: .85rem; margin: 0; }
 @media (max-width: 680px) { .two-cols { grid-template-columns: 1fr; } }
+
+/* Itens adicionais: formulário, respostas e lista de aulas no painel */
+select { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 1rem; background: #fff; width: 100%; }
+.button-link { display: inline-block; background: transparent; color: var(--primary); border: 1px solid var(--border); padding: 10px 16px; border-radius: 8px; text-decoration: none; font-size: .95rem; }
+.lesson-admin { margin: 0; padding: 0; list-style: none; font-size: .9rem; display: flex; flex-direction: column; gap: 6px; }
+.lesson-admin li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.lesson-admin li > span:first-child { flex: 1; min-width: 140px; }
+.lesson-admin button { padding: 2px 8px; font-size: .8rem; }
+.lesson-admin .tags { color: var(--muted); font-size: .8rem; }
+.lrow { padding: 6px 0; border-bottom: 1px dashed var(--border); font-size: .85rem; line-height: 1.5; }
+.lrow:last-child { border-bottom: 0; }
+.response ul { margin: 8px 0 0; padding-left: 18px; font-size: .9rem; }
+.response li { margin-bottom: 8px; }

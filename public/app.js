@@ -1,13 +1,14 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const HEARTBEAT_MS = 15000;
 
 let session = JSON.parse(sessionStorage.getItem("session") || "null");
 let catalog = { modules: [] };
-let current = { moduleId: null };      // aluno: módulo aberto
-let quizCtx = null;                     // aluno: aula + fase do teste
-let editingModuleId = null;             // admin: módulo cuja aula está sendo editada
-const OPTIONS_PER_QUESTION = 4;
+let progress = { watched: {}, time: {}, pre: {}, post: {}, forms: {} };
+let current = { moduleId: null, lessonId: null, timer: null };
+let quizCtx = null;
+let formCtx = null;
 
 const views = ["view-login", "view-modules", "view-lessons", "view-admin"];
 function show(id) {
@@ -29,6 +30,7 @@ async function api(action, data = {}) {
 }
 
 function logout() {
+  stopHeartbeat();
   session = null;
   sessionStorage.removeItem("session");
   show("view-login");
@@ -59,7 +61,7 @@ $("#form-admin").addEventListener("submit", async (e) => {
 });
 
 $("#logout").addEventListener("click", logout);
-$("#back").addEventListener("click", () => enterUser());
+$("#back").addEventListener("click", () => { stopHeartbeat(); enterUser(); });
 
 // ---------- Aluno: grade de módulos ----------
 async function enterUser() {
@@ -74,9 +76,10 @@ async function loadStudent() {
   catalog = c.catalog;
   progress = p.progress;
 }
-let progress = { watched: {}, pre: {}, post: {} };
 
-const lessonDone = (l) => !!progress.watched[l.id] && (!l.quiz || !!progress.post[l.id]?.passed);
+const lessonDone = (l) =>
+  !!progress.watched[l.id] && (!l.form || !!progress.forms[l.id]) && (!l.quiz || !!progress.post[l.id]?.passed);
+
 const moduleStats = (m) => {
   const done = m.lessons.filter(lessonDone).length;
   return { done, total: m.lessons.length, pct: m.lessons.length ? Math.round((done / m.lessons.length) * 100) : 0 };
@@ -107,7 +110,10 @@ function renderModules() {
   });
 }
 
+// ---------- Aluno: aulas ----------
+// A aula só conta tempo quando está aberta (botão "Abrir aula") e a aba está visível.
 function openModule(moduleId) {
+  stopHeartbeat();
   current.moduleId = moduleId;
   const m = catalog.modules.find((x) => x.id === moduleId);
   $("#module-title").textContent = m.title;
@@ -115,42 +121,117 @@ function openModule(moduleId) {
   const list = $("#lessons");
   list.innerHTML = "";
   if (!m.lessons.length) list.innerHTML = `<p class="muted">Este módulo ainda não tem aulas.</p>`;
-
   m.lessons.forEach((l) => {
-    const watched = !!progress.watched[l.id];
-    const pre = progress.pre[l.id];
-    const post = progress.post[l.id];
-    const passed = !!post?.passed;
-    const done = watched && (!l.quiz || passed);
     const card = document.createElement("div");
     card.className = "card lesson";
     card.innerHTML = `
       <div class="lesson-head">
         <h2>${esc(l.title)}</h2>
-        <span class="badge ${done ? "done" : ""}">${done ? "Concluída" : "Em andamento"}</span>
+        <span class="badge ${lessonDone(l) ? "done" : ""}">${lessonDone(l) ? "Concluída" : "Em andamento"}</span>
       </div>
-      <div class="steps">
-        <span class="step ${watched ? "ok" : ""}">1. Aula ${watched ? "assistida" : "pendente"}${l.minutes ? " · " + l.minutes + " min" : ""}</span>
-        ${l.preQuiz ? `<span class="step ${pre ? "ok" : ""}">2. Pré-teste ${pre ? Math.round(pre.bestScore * 100) + "%" : "pendente"}</span>` : ""}
-        ${l.quiz ? `<span class="step ${passed ? "ok" : ""}">3. Pós-teste ${passed ? "aprovado" : post ? `${post.attempts}/3 tentativas` : "pendente"}</span>` : ""}
-      </div>
-      ${videoHtml(l.videoUrl)}
-      <div class="row-inline"></div>`;
-    const actions = card.querySelector(".row-inline");
-
-    if (!watched) addBtn(actions, "Marcar aula como assistida", "", async () => {
-      const r = await api("markWatched", { lessonId: l.id });
-      progress = r.progress; openModule(moduleId); renderModules();
-    });
-    if (!pre && l.preQuiz) addBtn(actions, "Fazer pré-teste", "ghost", () => openQuiz(l, "pre"));
-    if (l.quiz && !passed && watched && (!post || post.attempts < 3))
-      addBtn(actions, post ? "Refazer pós-teste" : "Fazer pós-teste", "", () => openQuiz(l, "post"));
+      <div class="steps" data-steps></div>
+      <div class="row-inline" data-actions></div>
+      <div data-body class="hidden"></div>`;
+    const openBtn = addBtn(card.querySelector("[data-actions]"), "Abrir aula", "ghost", () => toggleLesson(card, l, openBtn));
     list.append(card);
+    renderLessonSteps(card, l);
   });
   show("view-lessons");
 }
 
-// Aceita link do Google Drive (ou Meet gravado no Drive) e converte para player embutido
+function toggleLesson(card, l, openBtn) {
+  const body = card.querySelector("[data-body]");
+  const isOpen = !body.classList.contains("hidden");
+  stopHeartbeat();
+  $$("#lessons [data-body]").forEach((b) => b.classList.add("hidden"));
+  $$("#lessons [data-open]").forEach((b) => (b.textContent = "Abrir aula"));
+  if (isOpen) return;
+  body.classList.remove("hidden");
+  openBtn.dataset.open = "1";
+  openBtn.textContent = "Fechar aula";
+  if (!body.dataset.ready) { body.dataset.ready = "1"; body.innerHTML = videoHtml(l.videoUrl); }
+  if (!progress.watched[l.id]) startHeartbeat(card, l);
+}
+
+// Etapas da aula e trava: cada passo só libera depois do anterior
+function renderLessonSteps(card, l) {
+  const watched = !!progress.watched[l.id];
+  const spent = progress.time[l.id] || 0;
+  const required = (l.minWatchMinutes || 0) * 60;
+  const pre = progress.pre[l.id];
+  const post = progress.post[l.id];
+  const formDone = !!progress.forms[l.id];
+  const passed = !!post?.passed;
+
+  const steps = [];
+  if (l.preQuiz) steps.push(`<span class="step ${pre ? "ok" : ""}">Pré-teste ${pre ? Math.round(pre.bestScore * 100) + "%" : "pendente"}</span>`);
+  steps.push(`<span class="step ${watched ? "ok" : ""}">Aula ${watched ? "assistida" : `${Math.min(Math.floor(spent / 60), l.minWatchMinutes || 0)}/${l.minWatchMinutes || 0} min`}</span>`);
+  if (l.form) steps.push(`<span class="step ${formDone ? "ok" : ""}">Formulário ${formDone ? "enviado" : "pendente"}</span>`);
+  if (l.quiz) steps.push(`<span class="step ${passed ? "ok" : ""}">Pós-teste ${passed ? "aprovado" : post ? `${post.attempts}/3 tentativas` : "pendente"}</span>`);
+  card.querySelector("[data-steps]").innerHTML = steps.join("");
+  card.querySelector(".badge").className = "badge " + (lessonDone(l) ? "done" : "");
+  card.querySelector(".badge").textContent = lessonDone(l) ? "Concluída" : "Em andamento";
+
+  const actions = card.querySelector("[data-actions]");
+  actions.innerHTML = "";
+  const openBtn = addBtn(actions, card.querySelector("[data-body]").classList.contains("hidden") ? "Abrir aula" : "Fechar aula", "ghost", () => toggleLesson(card, l, openBtn));
+  openBtn.dataset.open = "1";
+
+  if (l.preQuiz && !pre) addBtn(actions, "Fazer pré-teste", "ghost", () => openQuiz(l, "pre"));
+
+  if (!watched) {
+    const remaining = Math.max(0, required - spent);
+    const b = addBtn(actions, remaining ? `Aguardando ${Math.ceil(remaining / 60)} min de aula` : "Marcar aula como assistida", "", async () => {
+      try {
+        const r = await api("markWatched", { lessonId: l.id });
+        progress = r.progress;
+        stopHeartbeat();
+        openModule(current.moduleId); renderModules();
+      } catch (err) { alert(err.message); }
+    });
+    b.disabled = remaining > 0;
+  }
+
+  if (watched && l.form && !formDone) {
+    if (l.form.mode === "internal") addBtn(actions, "Preencher formulário", "", () => openForm(l));
+    else {
+      const a = document.createElement("a");
+      a.href = l.form.url; a.target = "_blank"; a.rel = "noopener";
+      a.className = "button-link"; a.textContent = "Abrir formulário";
+      actions.append(a);
+      addBtn(actions, "Já preenchi o formulário", "", async () => {
+        const r = await api("markFormDone", { lessonId: l.id });
+        progress = r.progress; openModule(current.moduleId); renderModules();
+      });
+    }
+  }
+
+  if (l.quiz && watched && (formDone || !l.form) && !passed && (!post || post.attempts < 3))
+    addBtn(actions, post ? "Refazer pós-teste" : "Fazer pós-teste", "", () => openQuiz(l, "post"));
+}
+
+// Heartbeat: a cada 15 s, com a aba visível e a aula aberta, soma tempo no servidor
+function startHeartbeat(card, l) {
+  stopHeartbeat();
+  current.lessonId = l.id;
+  current.timer = setInterval(async () => {
+    if (document.visibilityState !== "visible") return;
+    try {
+      const r = await api("heartbeat", { lessonId: l.id, seconds: HEARTBEAT_MS / 1000 });
+      progress = r.progress;
+      if (progress.watched[l.id]) { stopHeartbeat(); }
+      renderLessonSteps(card, l);
+    } catch (_) { /* rede ou sessão: tenta de novo no próximo ciclo */ }
+  }, HEARTBEAT_MS);
+}
+
+function stopHeartbeat() {
+  if (current.timer) clearInterval(current.timer);
+  current.timer = null;
+  current.lessonId = null;
+}
+
+// Link do Google Drive vira player embutido
 function videoHtml(url) {
   if (!url) return `<p class="muted">Vídeo ainda não publicado.</p>`;
   const drive = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([\w-]+)/);
@@ -164,17 +245,18 @@ function addBtn(parent, label, cls, onclick) {
   if (cls) b.className = cls;
   b.onclick = onclick;
   parent.append(b);
+  return b;
 }
 
-// ---------- Aluno: teste ----------
+// ---------- Aluno: testes ----------
 function openQuiz(lesson, phase) {
   quizCtx = { lesson, phase, moduleId: current.moduleId };
+  const questions = phase === "pre" ? lesson.preQuiz : lesson.quiz;
   $("#quiz-title").textContent = `${phase === "pre" ? "Pré-teste" : "Pós-teste"} · ${lesson.title}`;
   $("#quiz-result").textContent = "";
   $("#quiz-result").className = "result";
   const form = $("#quiz-form");
   form.innerHTML = "";
-  const questions = phase === "pre" ? lesson.preQuiz : lesson.quiz;
   questions.forEach((q, i) => {
     const fs = document.createElement("fieldset");
     fs.className = "question";
@@ -209,6 +291,42 @@ $("#quiz-form").addEventListener("submit", async (e) => {
   } catch (err) { $("#quiz-result").textContent = err.message; $("#quiz-result").className = "result fail"; }
 });
 
+// Formulário criado no site (aluno)
+function openForm(lesson) {
+  formCtx = { lesson };
+  $("#form-modal-title").textContent = lesson.title + " · Formulário";
+  $("#form-result").textContent = "";
+  const form = $("#form-answers");
+  form.innerHTML = "";
+  lesson.form.questions.forEach((q, i) => {
+    const fs = document.createElement("fieldset");
+    fs.className = "question";
+    if (q.type === "escolha") {
+      fs.innerHTML = `<legend>${i + 1}. ${esc(q.q)}</legend>` +
+        q.options.map((o, j) => `<label class="opt"><input type="radio" name="a${i}" value="${j}" required> ${esc(o)}</label>`).join("");
+    } else {
+      fs.innerHTML = `<legend>${i + 1}. ${esc(q.q)}</legend><textarea name="a${i}" rows="3" required></textarea>`;
+    }
+    form.append(fs);
+  });
+  $("#form-modal").classList.remove("hidden");
+}
+
+$("#form-cancel").addEventListener("click", () => $("#form-modal").classList.add("hidden"));
+$("#form-answers").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { lesson } = formCtx;
+  const fd = new FormData(e.target);
+  const answers = lesson.form.questions.map((_, i) => (lesson.form.questions[i].type === "escolha" ? fd.get("a" + i) : String(fd.get("a" + i) || "")));
+  try {
+    const r = await api("submitForm", { lessonId: lesson.id, answers });
+    progress = r.progress;
+    $("#form-result").textContent = "Formulário enviado. Obrigado.";
+    $("#form-result").className = "result ok";
+    setTimeout(() => { $("#form-modal").classList.add("hidden"); openModule(current.moduleId); renderModules(); }, 1200);
+  } catch (err) { $("#form-result").textContent = err.message; $("#form-result").className = "result fail"; }
+});
+
 // ---------- Administrador ----------
 async function enterAdmin() {
   await loadAdminCatalog();
@@ -226,6 +344,7 @@ function activateTab(id) {
   $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== id));
   $$(".tabs button").forEach((b) => b.classList.toggle("ghost", b.dataset.tab !== id));
   if (id === "tab-report") loadReport();
+  if (id === "tab-responses") loadResponses();
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => activateTab(b.dataset.tab)));
 
@@ -254,12 +373,15 @@ function renderAdminModules() {
       <h2>${esc(m.title)}</h2>
       <p>${esc(m.description)}</p>
       <div class="meta">${m.lessons.length} aula(s)</div>
-      <ul style="margin:0;padding-left:18px;font-size:.9rem">
-        ${m.lessons.map((l, i) => `<li>${i + 1}. ${esc(l.title)}
-          <button class="ghost" data-up="${l.id}" title="Mover para cima" ${i === 0 ? "disabled" : ""} style="padding:2px 8px;font-size:.8rem">↑</button>
-          <button class="ghost" data-down="${l.id}" title="Mover para baixo" ${i === m.lessons.length - 1 ? "disabled" : ""} style="padding:2px 8px;font-size:.8rem">↓</button>
-          <button class="ghost" data-edit="${l.id}" style="padding:2px 8px;font-size:.8rem">editar</button>
-          <button class="danger" data-del="${l.id}" style="padding:2px 8px;font-size:.8rem">excluir</button></li>`).join("")}
+      <ul class="lesson-admin">
+        ${m.lessons.map((l, i) => `<li>
+          <span>${i + 1}. ${esc(l.title)}</span>
+          <span class="tags">${l.preQuiz ? "pré" : ""} ${l.form ? "formulário" : ""} ${l.quiz ? "pós" : ""} ${l.minWatchMinutes ? "· " + l.minWatchMinutes + " min" : ""}</span>
+          <button class="ghost" data-up="${l.id}" title="Mover para cima" ${i === 0 ? "disabled" : ""}>↑</button>
+          <button class="ghost" data-down="${l.id}" title="Mover para baixo" ${i === m.lessons.length - 1 ? "disabled" : ""}>↓</button>
+          <button class="ghost" data-edit="${l.id}">editar</button>
+          <button class="danger" data-del="${l.id}">excluir</button>
+        </li>`).join("")}
       </ul>
       <div class="actions">
         <button data-add>+ Aula</button>
@@ -278,15 +400,13 @@ function renderAdminModules() {
       const r = await api("adminDeleteModule", { id: m.id });
       catalog = r.catalog; renderAdminModules();
     });
-    card.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => {
-      openLessonEditor(m.id, m.lessons.find((l) => l.id === b.dataset.edit));
-    });
     const move = (id, direction) => async () => {
       const r = await api("adminMoveLesson", { moduleId: m.id, lessonId: id, direction });
       catalog = r.catalog; renderAdminModules();
     };
     card.querySelectorAll("[data-up]").forEach((b) => b.onclick = move(b.dataset.up, "up"));
     card.querySelectorAll("[data-down]").forEach((b) => b.onclick = move(b.dataset.down, "down"));
+    card.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => openLessonEditor(m.id, m.lessons.find((l) => l.id === b.dataset.edit)));
     card.querySelectorAll("[data-del]").forEach((b) => confirmTwice(b, "Confirmar exclusão", async () => {
       const r = await api("adminDeleteLesson", { moduleId: m.id, lessonId: b.dataset.del });
       catalog = r.catalog; renderAdminModules();
@@ -307,7 +427,7 @@ $("#form-module").addEventListener("submit", async (e) => {
   } catch (err) { $("#module-msg").textContent = err.message; }
 });
 
-// Editor de aula
+// Blocos de perguntas (testes)
 let qSeq = 0;
 function renderQuestions(box, list) {
   box.innerHTML = "";
@@ -323,17 +443,14 @@ function readQuestions(box) {
   return quiz;
 }
 function questionBlock(i, q) {
-  const uid = ++qSeq; // nome único do grupo de rádio, mesmo após remover perguntas
+  const uid = ++qSeq;
   const fs = document.createElement("fieldset");
   fs.className = "question";
-  const opts = Array.from({ length: OPTIONS_PER_QUESTION }, (_, j) => {
-    const text = q?.options?.[j] ?? "";
-    const checked = q && q.answer === j ? "checked" : "";
-    return `<div class="opt-row">
-      <input type="radio" name="correct-${uid}" value="${j}" ${checked} title="Resposta correta">
-      <input type="text" data-opt="${j}" value="${esc(text)}" placeholder="Alternativa ${"ABCD"[j]}">
-    </div>`;
-  }).join("");
+  const opts = Array.from({ length: 4 }, (_, j) => `
+    <div class="opt-row">
+      <input type="radio" name="correct-${uid}" value="${j}" ${q && q.answer === j ? "checked" : ""} title="Resposta correta">
+      <input type="text" data-opt="${j}" value="${esc(q?.options?.[j] ?? "")}" placeholder="Alternativa ${"ABCD"[j]}">
+    </div>`).join("");
   fs.innerHTML = `
     <legend>Pergunta ${i + 1}</legend>
     <input type="text" data-q value="${esc(q?.q ?? "")}" placeholder="Texto da pergunta">
@@ -343,8 +460,41 @@ function questionBlock(i, q) {
   return fs;
 }
 
+// Perguntas do formulário do site (texto ou escolha)
+function formQuestionBlock(q) {
+  const fs = document.createElement("fieldset");
+  fs.className = "question";
+  const type = q?.type === "escolha" ? "escolha" : "texto";
+  fs.innerHTML = `
+    <div class="row-inline">
+      <input type="text" data-fq value="${esc(q?.q ?? "")}" placeholder="Pergunta" class="grow">
+      <select data-ftype>
+        <option value="texto" ${type === "texto" ? "selected" : ""}>Resposta livre</option>
+        <option value="escolha" ${type === "escolha" ? "selected" : ""}>Escolha única</option>
+      </select>
+    </div>
+    <input type="text" data-fopts value="${esc((q?.options || []).join(" | "))}" placeholder="Opções separadas por | (só para escolha única)" class="${type === "escolha" ? "" : "hidden"}">
+    <div class="row-inline end"><button type="button" class="danger" data-remove>Remover</button></div>`;
+  fs.querySelector("[data-ftype]").onchange = (e) => fs.querySelector("[data-fopts]").classList.toggle("hidden", e.target.value !== "escolha");
+  fs.querySelector("[data-remove]").onclick = () => fs.remove();
+  return fs;
+}
+function readFormQuestions() {
+  return Array.from($("#form-questions").querySelectorAll("fieldset.question")).map((fs) => ({
+    q: fs.querySelector("[data-fq]").value.trim(),
+    type: fs.querySelector("[data-ftype]").value,
+    options: fs.querySelector("[data-fopts]").value,
+  }));
+}
+
+function syncFormMode() {
+  const mode = $("#form-lesson").formMode.value;
+  $("#form-google").classList.toggle("hidden", mode !== "google");
+  $("#form-internal").classList.toggle("hidden", mode !== "internal");
+}
+$("#form-lesson").formMode.addEventListener("change", syncFormMode);
+
 function openLessonEditor(moduleId, lesson) {
-  editingModuleId = moduleId;
   const form = $("#form-lesson");
   form.reset();
   form.moduleId.value = moduleId;
@@ -352,16 +502,25 @@ function openLessonEditor(moduleId, lesson) {
   form.title.value = lesson?.title || "";
   form.videoUrl.value = lesson?.videoUrl || "";
   form.minutes.value = lesson?.minutes ?? 30;
-  $("#lesson-modal-title").textContent = lesson ? "Editar aula" : "Nova aula";
-  $("#lesson-msg").textContent = "";
+  form.minWatchMinutes.value = lesson?.minWatchMinutes ?? 0;
+  form.formMode.value = lesson?.form?.mode || "none";
+  form.formUrl.value = lesson?.form?.mode === "google" ? lesson.form.url : "";
+  syncFormMode();
+  const fq = $("#form-questions");
+  fq.innerHTML = "";
+  (lesson?.form?.mode === "internal" ? lesson.form.questions : [null]).forEach((q) => fq.append(formQuestionBlock(q)));
+
   const hasPre = !!lesson?.preQuiz;
   $("#has-pretest").checked = hasPre;
   $("#pre-box").classList.toggle("hidden", !hasPre);
+  renderQuestions($("#pre-questions"), lesson?.preQuiz);
   const hasPost = !!lesson?.quiz;
   $("#has-posttest").checked = hasPost;
   $("#post-box").classList.toggle("hidden", !hasPost);
-  renderQuestions($("#pre-questions"), lesson?.preQuiz);
   renderQuestions($("#post-questions"), lesson?.quiz);
+
+  $("#lesson-modal-title").textContent = lesson ? "Editar aula" : "Nova aula";
+  $("#lesson-msg").textContent = "";
   $("#lesson-modal").classList.remove("hidden");
 }
 
@@ -377,12 +536,18 @@ document.querySelectorAll("[data-add-q]").forEach((b) => b.addEventListener("cli
   const box = $(b.dataset.addQ === "pre" ? "#pre-questions" : "#post-questions");
   box.append(questionBlock(box.children.length, null));
 }));
+$("#add-form-question").addEventListener("click", () => $("#form-questions").append(formQuestionBlock(null)));
 $("#lesson-cancel").addEventListener("click", () => $("#lesson-modal").classList.add("hidden"));
 
 $("#form-lesson").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
+  const mode = f.formMode.value;
   const hasPreTest = $("#has-pretest").checked;
+  const hasPostTest = $("#has-posttest").checked;
+  let formPayload = { mode: "none" };
+  if (mode === "google") formPayload = { mode: "google", url: f.formUrl.value.trim() };
+  if (mode === "internal") formPayload = { mode: "internal", questions: readFormQuestions() };
   try {
     const r = await api("adminSaveLesson", {
       moduleId: f.moduleId.value,
@@ -390,10 +555,12 @@ $("#form-lesson").addEventListener("submit", async (e) => {
       title: f.title.value,
       videoUrl: f.videoUrl.value,
       minutes: f.minutes.value,
+      minWatchMinutes: f.minWatchMinutes.value,
+      form: formPayload,
       hasPreTest,
       preQuiz: hasPreTest ? readQuestions($("#pre-questions")) : [],
-      hasPostTest: $("#has-posttest").checked,
-      quiz: $("#has-posttest").checked ? readQuestions($("#post-questions")) : [],
+      hasPostTest,
+      quiz: hasPostTest ? readQuestions($("#post-questions")) : [],
     });
     catalog = r.catalog;
     $("#lesson-modal").classList.add("hidden");
@@ -401,22 +568,78 @@ $("#form-lesson").addEventListener("submit", async (e) => {
   } catch (err) { $("#lesson-msg").textContent = err.message; }
 });
 
-// Acompanhamento
+// Acompanhamento: tempo, formulário e testes por médico
+let reportData = null;
 async function loadReport() {
   const r = await api("adminReport");
+  reportData = r;
   const tbody = $("#report tbody");
   tbody.innerHTML = "";
   if (!r.users.length) tbody.innerHTML = `<tr><td colspan="3" class="muted">Nenhum médico cadastrado.</td></tr>`;
   r.users.forEach((u) => {
     const tr = document.createElement("tr");
-    const lessons = u.lessons.map((l) =>
-      `${l.watched ? "✔" : "—"} ${esc(l.lesson)} · pré ${l.pre !== null ? Math.round(l.pre * 100) + "%" : "—"} · pós ${l.postPassed ? "aprovado" : l.postAttempts ? `reprovado (${l.postAttempts})` : "—"}`
-    ).join("<br>") || "<span class='muted'>sem aulas</span>";
+    const lessons = u.lessons.map((l) => `
+      <div class="lrow">
+        <strong>${esc(l.lesson)}</strong>
+        <span class="muted">${esc(l.module)}</span><br>
+        Tempo: ${l.watchedMinutes} min${l.requiredMinutes ? ` (mín. ${l.requiredMinutes})` : ""} ·
+        ${l.watched ? "aula concluída" : "aula pendente"}${l.watchedAt ? " em " + new Date(l.watchedAt).toLocaleString("pt-BR") : ""}<br>
+        Formulário: ${esc(l.form)} · Pré: ${l.pre !== null ? Math.round(l.pre * 100) + "%" : "—"} ·
+        Pós: ${l.postPassed ? "aprovado" : l.postAttempts ? `reprovado (${l.postAttempts})` : "—"}
+      </div>`).join("") || "<span class='muted'>sem aulas</span>";
     tr.innerHTML = `<td>${esc(u.name)}<br><span class="muted">CRM ${esc(u.crm)}</span></td><td>${u.progressPct}%</td><td>${lessons}</td>`;
     tbody.append(tr);
   });
 }
 $("#refresh-report").addEventListener("click", loadReport);
+
+// Respostas dos formulários do site
+let responsesData = null;
+async function loadResponses() {
+  const r = await api("adminResponses");
+  responsesData = r;
+  const box = $("#responses-list");
+  box.innerHTML = "";
+  const rows = r.users.flatMap((u) => u.responses.map((x) => ({ ...x, name: u.name, crm: u.crm })));
+  if (!rows.length) { box.innerHTML = `<p class="muted">Ainda não há respostas.</p>`; return; }
+  rows.sort((a, b) => (a.at < b.at ? 1 : -1));
+  box.innerHTML = rows.map((x) => `
+    <div class="card response">
+      <div class="row-inline between"><strong>${esc(x.lesson)}</strong><span class="muted">${new Date(x.at).toLocaleString("pt-BR")}</span></div>
+      <div class="muted">${esc(x.name)} · CRM ${esc(x.crm)}</div>
+      <ul>${x.questions.map((q, i) => `<li><strong>${esc(q)}</strong><br>${esc(x.answers[i] ?? "")}</li>`).join("")}</ul>
+    </div>`).join("");
+}
+$("#refresh-responses").addEventListener("click", loadResponses);
+
+// CSV (com ponto e vírgula, para abrir direto no Excel em português)
+function downloadCsv(name, rows) {
+  const csv = rows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
+  const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+}
+
+$("#export-progress").addEventListener("click", async () => {
+  if (!reportData) await loadReport();
+  const rows = [["CRM", "Nome", "Módulo", "Aula", "Tempo (min)", "Mín. (min)", "Aula concluída", "Formulário", "Pré-teste %", "Pós aprovado", "Tentativas pós"]];
+  reportData.users.forEach((u) => u.lessons.forEach((l) => rows.push([
+    u.crm, u.name, l.module, l.lesson, l.watchedMinutes, l.requiredMinutes, l.watched ? "sim" : "não",
+    l.form, l.pre !== null ? Math.round(l.pre * 100) : "", l.postPassed ? "sim" : "não", l.postAttempts,
+  ])));
+  downloadCsv("progresso-medicos.csv", rows);
+});
+
+$("#export-responses").addEventListener("click", async () => {
+  if (!responsesData) await loadResponses();
+  const rows = [["CRM", "Nome", "Módulo", "Aula", "Data", "Pergunta", "Resposta"]];
+  responsesData.users.forEach((u) => u.responses.forEach((x) => x.questions.forEach((q, i) => rows.push([
+    u.crm, u.name, x.module, x.lesson, new Date(x.at).toLocaleString("pt-BR"), q, x.answers[i] ?? "",
+  ]))));
+  downloadCsv("respostas-formularios.csv", rows);
+});
 
 // Cadastro de médico
 $("#form-create").addEventListener("submit", async (e) => {
