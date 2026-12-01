@@ -229,6 +229,20 @@ function activateTab(id) {
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => activateTab(b.dataset.tab)));
 
+// Exclusão em dois cliques: o primeiro clique pede confirmação no próprio botão
+function confirmTwice(btn, label, action) {
+  const original = btn.textContent;
+  btn.onclick = async () => {
+    if (btn.dataset.armed !== "1") {
+      btn.dataset.armed = "1";
+      btn.textContent = label;
+      setTimeout(() => { btn.dataset.armed = ""; btn.textContent = original; }, 4000);
+      return;
+    }
+    try { await action(); } catch (err) { alert(err.message); }
+  };
+}
+
 function renderAdminModules() {
   const wrap = $("#admin-modules");
   wrap.innerHTML = "";
@@ -260,11 +274,10 @@ function renderAdminModules() {
       const r = await api("adminSaveModule", { id: m.id, title, description });
       catalog = r.catalog; renderAdminModules();
     };
-    card.querySelector("[data-del-mod]").onclick = async () => {
-      if (!confirm(`Excluir o módulo "${m.title}" e todas as suas aulas?`)) return;
+    confirmTwice(card.querySelector("[data-del-mod]"), "Confirmar exclusão do módulo", async () => {
       const r = await api("adminDeleteModule", { id: m.id });
       catalog = r.catalog; renderAdminModules();
-    };
+    });
     card.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => {
       openLessonEditor(m.id, m.lessons.find((l) => l.id === b.dataset.edit));
     });
@@ -274,11 +287,10 @@ function renderAdminModules() {
     };
     card.querySelectorAll("[data-up]").forEach((b) => b.onclick = move(b.dataset.up, "up"));
     card.querySelectorAll("[data-down]").forEach((b) => b.onclick = move(b.dataset.down, "down"));
-    card.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
-      if (!confirm("Excluir esta aula?")) return;
+    card.querySelectorAll("[data-del]").forEach((b) => confirmTwice(b, "Confirmar exclusão", async () => {
       const r = await api("adminDeleteLesson", { moduleId: m.id, lessonId: b.dataset.del });
       catalog = r.catalog; renderAdminModules();
-    });
+    }));
     wrap.append(card);
   });
 }
