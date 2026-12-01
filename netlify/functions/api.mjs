@@ -106,8 +106,8 @@ const cleanForm = (f) => {
   if (!f || !f.mode || f.mode === "none") return null;
   if (f.mode === "google") {
     const url = String(f.url || "").trim();
-    if (!/^https:\/\/docs\.google\.com\/forms\//.test(url))
-      throw new Error("O link precisa ser de um Google Forms (docs.google.com/forms/...).");
+    if (!/^https:\/\/(docs\.google\.com\/forms\/|forms\.gle\/)/.test(url))
+      throw new Error("O link precisa ser de um Google Forms (docs.google.com/forms/... ou forms.gle/...).");
     return { mode: "google", url };
   }
   const questions = (f.questions || []).map((q) => {
