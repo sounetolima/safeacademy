@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>Área de Membros · Corpo Clínico</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <strong>Área de Membros · Corpo Clínico</strong>
+  <div class="row-inline">
+    <button id="back" class="ghost hidden">Voltar aos módulos</button>
+    <button id="logout" class="ghost hidden">Sair</button>
+  </div>
+</header>
+
+<main class="container">
+
+  <!-- Login -->
+  <section id="view-login" class="card narrow">
+    <h1>Entrar</h1>
+    <form id="form-login">
+      <label>CRM<input name="crm" inputmode="numeric" autocomplete="username" required></label>
+      <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Entrar</button>
+      <p class="error" id="login-error"></p>
+    </form>
+    <details class="admin-entry">
+      <summary>Acesso do administrador</summary>
+      <form id="form-admin">
+        <label>Senha de administrador<input name="password" type="password" required></label>
+        <button type="submit" class="ghost">Entrar como administrador</button>
+        <p class="error" id="admin-error"></p>
+      </form>
+    </details>
+  </section>
+
+  <!-- Aluno: grade de módulos -->
+  <section id="view-modules" class="hidden">
+    <div class="card">
+      <h1 id="welcome">Olá</h1>
+      <p class="muted">Escolha um módulo. Para concluir cada aula, assista e seja aprovado no pós-teste (mínimo de 90%, até 3 tentativas).</p>
+      <div class="progress-wrap">
+        <div class="progress-bar"><div id="progress-fill"></div></div>
+        <span id="progress-text">0% concluído</span>
+      </div>
+    </div>
+    <div id="module-grid" class="grid"></div>
+    <p id="empty-modules" class="muted hidden">Nenhum módulo publicado ainda.</p>
+  </section>
+
+  <!-- Aluno: aulas de um módulo -->
+  <section id="view-lessons" class="hidden">
+    <div class="card">
+      <h1 id="module-title"></h1>
+      <p class="muted" id="module-desc"></p>
+    </div>
+    <div id="lessons"></div>
+  </section>
+
+  <!-- Administrador -->
+  <section id="view-admin" class="hidden">
+    <div class="tabs">
+      <button data-tab="tab-modules">Módulos e aulas</button>
+      <button data-tab="tab-report" class="ghost">Acompanhamento</button>
+      <button data-tab="tab-users" class="ghost">Médicos</button>
+    </div>
+
+    <div id="tab-modules" class="tab">
+      <div class="card">
+        <h2>Novo módulo</h2>
+        <form id="form-module" class="inline-form">
+          <input name="title" placeholder="Título do módulo" required>
+          <input name="description" placeholder="Descrição curta (opcional)">
+          <button type="submit">Criar módulo</button>
+        </form>
+        <p class="error" id="module-msg"></p>
+      </div>
+      <div id="admin-modules" class="grid"></div>
+    </div>
+
+    <div id="tab-report" class="tab hidden">
+      <div class="card">
+        <div class="row-inline between">
+          <h2>Progresso por médico</h2>
+          <button id="refresh-report">Atualizar</button>
+        </div>
+        <div class="table-wrap">
+          <table id="report">
+            <thead><tr><th>Médico</th><th>Progresso</th><th>Aulas</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-users" class="tab hidden">
+      <div class="card narrow">
+        <h2>Cadastrar médico</h2>
+        <form id="form-create">
+          <label>CRM<input name="crm" inputmode="numeric" required></label>
+          <label>Nome<input name="name" required></label>
+          <label>Senha inicial (mín. 8 caracteres)<input name="password" type="password" minlength="8" required></label>
+          <button type="submit">Cadastrar</button>
+          <p class="error" id="create-msg"></p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- Modal: editor de aula (admin) -->
+  <div id="lesson-modal" class="modal hidden">
+    <div class="modal-body card">
+      <h2 id="lesson-modal-title">Nova aula</h2>
+      <form id="form-lesson">
+        <input type="hidden" name="moduleId">
+        <input type="hidden" name="id">
+        <label>Título da aula<input name="title" required></label>
+        <div class="row-inline">
+          <label class="grow">Link do vídeo<input name="videoUrl" placeholder="https://..."></label>
+          <label>Duração (min)<input name="minutes" type="number" min="0" value="30"></label>
+        </div>
+        <h3>Perguntas do teste (usadas no pré e no pós-teste)</h3>
+        <div id="questions"></div>
+        <button type="button" class="ghost" id="add-question">+ Adicionar pergunta</button>
+        <p class="error" id="lesson-msg"></p>
+        <div class="row-inline end">
+          <button type="button" class="ghost" id="lesson-cancel">Cancelar</button>
+          <button type="submit">Salvar aula</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: teste do aluno -->
+  <div id="quiz-modal" class="modal hidden">
+    <div class="modal-body card">
+      <h2 id="quiz-title"></h2>
+      <form id="quiz-form"></form>
+      <div class="row-inline end">
+        <button type="button" class="ghost" id="quiz-cancel">Cancelar</button>
+        <button type="submit" form="quiz-form">Enviar respostas</button>
+      </div>
+      <p id="quiz-result" class="result"></p>
+    </div>
+  </div>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "area-de-membros-corpo-clinico",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Área de membros do corpo clínico: aulas assíncronas, barra de progresso, pré e pós-teste",
+  "type": "module",
+  "scripts": {
+    "start": "netlify dev",
+    "deploy": "netlify deploy --prod"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^8.0.0"
+  }
+}
