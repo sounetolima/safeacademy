@@ -7,7 +7,8 @@ const PASS_SCORE = 0.9;
 const MAX_POST_ATTEMPTS = 3;
 const TWELVE_HOURS = 12 * 60 * 60 * 1000;
 
-const store = () => getStore("safeacademy");
+// consistency "strong": leituras logo após uma gravação refletem a mudança (evita módulo/aula que "volta")
+const store = () => getStore({ name: "safeacademy", consistency: "strong" });
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
