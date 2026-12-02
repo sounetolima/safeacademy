@@ -41,6 +41,21 @@
       <button type="submit">Salvar e entrar</button>
       <p class="error" id="first-error"></p>
     </form>
+    <button type="button" id="show-forgot" class="linkbtn">Esqueci minha senha</button>
+    <form id="form-forgot" class="hidden">
+      <p class="muted small" id="forgot-hint"></p>
+      <label id="forgot-label">CRM<input name="id" required></label>
+      <button type="submit">Enviar link por e-mail</button>
+      <p class="muted small" id="forgot-msg"></p>
+      <button type="button" class="ghost" id="forgot-back">Voltar</button>
+    </form>
+    <form id="form-reset" class="hidden">
+      <p class="muted small">Crie uma nova senha (mínimo 8 caracteres).</p>
+      <label>Nova senha<input name="newPassword" type="password" minlength="8" autocomplete="new-password" required></label>
+      <label>Confirmar nova senha<input name="confirm" type="password" minlength="8" autocomplete="new-password" required></label>
+      <button type="submit">Salvar nova senha</button>
+      <p class="error" id="reset-msg"></p>
+    </form>
     <details class="admin-entry">
       <summary>Acesso do administrador</summary>
       <form id="form-admin">

@@ -130,3 +130,6 @@ select { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px
 .members-list { max-height: 360px; overflow: auto; border: 1px solid var(--border, #e5e7eb); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
 .members-list .opt { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .members-list .opt input { width: auto; flex: 0 0 auto; }
+
+.linkbtn { background: none; border: 0; color: var(--accent, #0EA5E9); padding: 8px 0; margin-top: 8px; cursor: pointer; font-size: 14px; }
+.linkbtn:hover { text-decoration: underline; }

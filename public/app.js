@@ -1112,7 +1112,66 @@ $("#import-run").addEventListener("click", async () => {
 });
 $("#refresh-users").addEventListener("click", loadUsers);
 
+// ---------- Esqueci a senha / criar nova senha ----------
+const LOGIN_PANELS = ["form-login", "form-first", "form-forgot", "form-reset"];
+function showLoginPanel(id) {
+  if (id === "form-login" && ADMIN_PAGE) id = null; // no /admin só existe o acesso de administrador
+  LOGIN_PANELS.forEach((f) => $("#" + f).classList.toggle("hidden", f !== id));
+  const recovering = id === "form-forgot" || id === "form-reset";
+  $("#show-forgot").classList.toggle("hidden", recovering);
+  $(".admin-entry")?.classList.toggle("hidden", recovering || id === "form-first");
+  if (!ADMIN_PAGE) $("#show-login").parentElement.classList.toggle("hidden", recovering);
+}
+
+$("#show-forgot").addEventListener("click", () => {
+  $("#forgot-label").firstChild.textContent = ADMIN_PAGE ? "E-mail do administrador" : "CRM";
+  $("#forgot-label input").type = ADMIN_PAGE ? "email" : "text";
+  $("#forgot-label input").inputMode = ADMIN_PAGE ? "email" : "numeric";
+  $("#forgot-hint").textContent = ADMIN_PAGE
+    ? "Informe o e-mail do administrador. Enviaremos um link para criar uma nova senha."
+    : "Informe seu CRM. Enviaremos um link para o e-mail cadastrado.";
+  $("#forgot-msg").textContent = "";
+  showLoginPanel("form-forgot");
+});
+$("#forgot-back").addEventListener("click", () => showLoginPanel("form-login"));
+
+$("#form-forgot").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = new FormData(e.target).get("id").trim();
+  const msg = $("#forgot-msg");
+  try {
+    const r = await api("requestReset", ADMIN_PAGE ? { kind: "admin", email: id } : { kind: "user", crm: id });
+    msg.style.color = "var(--success)";
+    msg.textContent = r.message;
+  } catch (err) { msg.style.color = "var(--danger)"; msg.textContent = err.message; }
+});
+
+$("#form-reset").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const msg = $("#reset-msg");
+  if (f.get("newPassword") !== f.get("confirm")) { msg.textContent = "As senhas não conferem."; return; }
+  try {
+    await api("resetPassword", { token: resetToken, newPassword: f.get("newPassword") });
+    resetToken = null;
+    history.replaceState(null, "", ADMIN_PAGE ? "/admin" : "/");
+    e.target.reset();
+    msg.style.color = "var(--success)";
+    msg.textContent = "Senha criada. Agora entre com a nova senha.";
+    setTimeout(() => showLoginPanel("form-login"), 1500);
+  } catch (err) { msg.style.color = "var(--danger)"; msg.textContent = err.message; }
+});
+
 // ---------- Início ----------
+// Link de redefinição (?reset=...) abre direto a tela de nova senha
+const resetParam = new URLSearchParams(location.search).get("reset");
+let resetToken = resetParam;
+if (resetParam) {
+  session = null; sessionStorage.removeItem("session");
+  show("view-login");
+  showLoginPanel("form-reset");
+}
+
 // Monta a tela de entrada conforme a página
 {
   const adminBox = $(".admin-entry");
@@ -1128,7 +1187,9 @@ $("#refresh-users").addEventListener("click", loadUsers);
     adminBox.remove();
   }
 }
-if (session?.token) {
+if (resetParam) {
+  // tela de nova senha já aberta acima
+} else if (session?.token) {
   (session.role === "admin" ? enterAdmin() : enterUser()).catch(() => logout());
 } else {
   show("view-login");

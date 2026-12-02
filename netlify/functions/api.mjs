@@ -15,6 +15,20 @@ const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 // ---------- Senhas e sessão ----------
+const tokenHash = (t) => crypto.createHash("sha256").update(t).digest("hex");
+
+// E-mail pelo Resend (variáveis RESEND_API_KEY e MAIL_FROM no Netlify)
+const sendMail = async (to, subject, html) => {
+  const key = process.env.RESEND_API_KEY;
+  if (!key) throw new Error("O envio de e-mail ainda não está configurado. Avise a administração.");
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+    body: JSON.stringify({ from: process.env.MAIL_FROM || "SAFE Academy <onboarding@resend.dev>", to: [to], subject, html }),
+  });
+  if (!res.ok) throw new Error("Não consegui enviar o e-mail agora. Tente de novo em instantes.");
+};
+
 const hashPassword = (pw, salt = crypto.randomBytes(16).toString("hex")) =>
   `${salt}:${crypto.pbkdf2Sync(pw, salt, 100000, 32, "sha256").toString("hex")}`;
 
@@ -325,6 +339,53 @@ export default async (req) => {
     if (!ADMIN_PASSWORD || !safeEq(data.password || "", ADMIN_PASSWORD))
       return json({ error: "E-mail ou senha inválidos" }, 401);
     return json({ token: sign({ sub: "bootstrap", role: "admin", exp: Date.now() + TWELVE_HOURS }), email: "" });
+  }
+
+  // ---------- Reset de senha por e-mail (públicas) ----------
+  // Pede o link: médico pelo CRM, administrador pelo e-mail. Sempre responde igual,
+  // para não revelar quem está cadastrado.
+  if (action === "requestReset") {
+    const kind = data.kind === "admin" ? "admin" : "user";
+    let to = null, id = null;
+    if (kind === "admin") {
+      id = String(data.email || "").trim().toLowerCase();
+      const adm = id && (await s.get(`admins/${id}`, { type: "json" }));
+      if (adm) to = id;
+    } else {
+      id = normalizeCrm(data.crm);
+      const u = id && (await s.get(`users/${id}`, { type: "json" }));
+      if (u?.email) to = u.email;
+    }
+    if (to) {
+      const token = crypto.randomBytes(32).toString("base64url");
+      await s.setJSON(`resets/${tokenHash(token)}`, { kind, id, exp: Date.now() + 30 * 60 * 1000 });
+      const base = process.env.SITE_URL || new URL(req.url).origin;
+      const link = `${base}${kind === "admin" ? "/admin" : "/"}?reset=${token}`;
+      await sendMail(to, "Redefinição de senha · Corpo Clínico CONSTAT", `
+        <p>Recebemos um pedido para redefinir a sua senha.</p>
+        <p><a href="${link}">Criar nova senha</a></p>
+        <p>O link vale por 30 minutos e só pode ser usado uma vez. Se não foi você, ignore este e-mail.</p>`);
+    }
+    return json({ ok: true, message: "Se os dados estiverem cadastrados com e-mail, enviamos o link para a caixa de entrada." });
+  }
+
+  if (action === "resetPassword") {
+    const token = String(data.token || "");
+    const rec = token && (await s.get(`resets/${tokenHash(token)}`, { type: "json" }));
+    if (!rec || rec.exp < Date.now()) return json({ error: "Link inválido ou expirado. Peça um novo." }, 400);
+    const newPassword = String(data.newPassword || "");
+    if (newPassword.length < 8) return json({ error: "A senha precisa ter pelo menos 8 caracteres." }, 400);
+    if (rec.kind === "admin") {
+      const adm = await s.get(`admins/${rec.id}`, { type: "json" });
+      if (!adm) return json({ error: "Administrador não encontrado." }, 404);
+      await s.setJSON(`admins/${rec.id}`, { ...adm, password: hashPassword(newPassword) });
+    } else {
+      const u = await s.get(`users/${rec.id}`, { type: "json" });
+      if (!u) return json({ error: "Médico não encontrado." }, 404);
+      await s.setJSON(`users/${rec.id}`, { ...u, password: hashPassword(newPassword), mustChange: false });
+    }
+    await s.delete(`resets/${tokenHash(token)}`);
+    return json({ ok: true });
   }
 
   if (!auth) return json({ error: "Sessão expirada. Entre novamente." }, 401);
