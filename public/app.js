@@ -460,8 +460,19 @@ function questionBlock(i, q) {
   return fs;
 }
 
-// Perguntas do formulário do site (texto ou escolha)
+// Perguntas do formulário do site: resposta livre ou múltipla escolha (com resposta certa e valor, se for teste com nota)
+function formOptionRow(uid, text, checked) {
+  const row = document.createElement("div");
+  row.className = "opt-row";
+  row.innerHTML = `
+    <input type="radio" name="fc-${uid}" class="quiz-only" title="Resposta correta" ${checked ? "checked" : ""}>
+    <input type="text" data-fopt value="${esc(text)}" placeholder="Opção">
+    <button type="button" class="ghost" data-rm-opt title="Remover opção">×</button>`;
+  row.querySelector("[data-rm-opt]").onclick = () => row.remove();
+  return row;
+}
 function formQuestionBlock(q) {
+  const uid = ++qSeq;
   const fs = document.createElement("fieldset");
   fs.className = "question";
   const type = q?.type === "escolha" ? "escolha" : "texto";
@@ -470,22 +481,45 @@ function formQuestionBlock(q) {
       <input type="text" data-fq value="${esc(q?.q ?? "")}" placeholder="Pergunta" class="grow">
       <select data-ftype>
         <option value="texto" ${type === "texto" ? "selected" : ""}>Resposta livre</option>
-        <option value="escolha" ${type === "escolha" ? "selected" : ""}>Escolha única</option>
+        <option value="escolha" ${type === "escolha" ? "selected" : ""}>Múltipla escolha</option>
       </select>
     </div>
-    <input type="text" data-fopts value="${esc((q?.options || []).join(" | "))}" placeholder="Opções separadas por | (só para escolha única)" class="${type === "escolha" ? "" : "hidden"}">
-    <div class="row-inline end"><button type="button" class="danger" data-remove>Remover</button></div>`;
-  fs.querySelector("[data-ftype]").onchange = (e) => fs.querySelector("[data-fopts]").classList.toggle("hidden", e.target.value !== "escolha");
+    <div data-escolha class="${type === "escolha" ? "" : "hidden"}">
+      <div data-opts></div>
+      <button type="button" class="ghost" data-add-opt>+ Opção</button>
+      <p class="muted small quiz-only">Marque a bolinha da resposta certa.</p>
+    </div>
+    <div class="row-inline end">
+      <label class="quiz-only">Valor <input type="number" min="0" max="100" step="0.5" data-fpts value="${q?.points ?? 1}" class="pts"></label>
+      <button type="button" class="danger" data-remove>Remover</button>
+    </div>`;
+  const optsBox = fs.querySelector("[data-opts]");
+  const list = type === "escolha" && q?.options?.length ? q.options : ["", ""];
+  list.forEach((o, j) => optsBox.append(formOptionRow(uid, o, type === "escolha" && q?.answer === j)));
+  fs.querySelector("[data-add-opt]").onclick = () => optsBox.append(formOptionRow(uid, "", false));
+  fs.querySelector("[data-ftype]").onchange = (e) => fs.querySelector("[data-escolha]").classList.toggle("hidden", e.target.value !== "escolha");
   fs.querySelector("[data-remove]").onclick = () => fs.remove();
   return fs;
 }
 function readFormQuestions() {
-  return Array.from($("#form-questions").querySelectorAll("fieldset.question")).map((fs) => ({
-    q: fs.querySelector("[data-fq]").value.trim(),
-    type: fs.querySelector("[data-ftype]").value,
-    options: fs.querySelector("[data-fopts]").value,
-  }));
+  return Array.from($("#form-questions").querySelectorAll("fieldset.question")).map((fs) => {
+    const kept = Array.from(fs.querySelectorAll("[data-opts] .opt-row"))
+      .map((r) => ({ text: r.querySelector("[data-fopt]").value.trim(), checked: r.querySelector('input[type="radio"]').checked }))
+      .filter((o) => o.text);
+    return {
+      q: fs.querySelector("[data-fq]").value.trim(),
+      type: fs.querySelector("[data-ftype]").value,
+      options: kept.map((o) => o.text),
+      answer: kept.findIndex((o) => o.checked),
+      points: fs.querySelector("[data-fpts]").value,
+    };
+  });
 }
+function applyQuizMode() {
+  const on = $("#form-is-quiz").checked;
+  $("#form-questions").querySelectorAll(".quiz-only").forEach((el) => el.classList.toggle("hidden", !on));
+}
+$("#form-is-quiz").addEventListener("change", applyQuizMode);
 
 function syncFormMode() {
   const mode = $("#form-lesson").formMode.value;
@@ -508,7 +542,9 @@ function openLessonEditor(moduleId, lesson) {
   syncFormMode();
   const fq = $("#form-questions");
   fq.innerHTML = "";
+  $("#form-is-quiz").checked = !!lesson?.form?.quiz;
   (lesson?.form?.mode === "internal" ? lesson.form.questions : [null]).forEach((q) => fq.append(formQuestionBlock(q)));
+  applyQuizMode();
 
   const hasPre = !!lesson?.preQuiz;
   $("#has-pretest").checked = hasPre;
@@ -536,7 +572,10 @@ document.querySelectorAll("[data-add-q]").forEach((b) => b.addEventListener("cli
   const box = $(b.dataset.addQ === "pre" ? "#pre-questions" : "#post-questions");
   box.append(questionBlock(box.children.length, null));
 }));
-$("#add-form-question").addEventListener("click", () => $("#form-questions").append(formQuestionBlock(null)));
+$("#add-form-question").addEventListener("click", () => {
+  $("#form-questions").append(formQuestionBlock(null));
+  applyQuizMode();
+});
 $("#lesson-cancel").addEventListener("click", () => $("#lesson-modal").classList.add("hidden"));
 
 $("#form-lesson").addEventListener("submit", async (e) => {
@@ -547,7 +586,7 @@ $("#form-lesson").addEventListener("submit", async (e) => {
   const hasPostTest = $("#has-posttest").checked;
   let formPayload = { mode: "none" };
   if (mode === "google") formPayload = { mode: "google", url: f.formUrl.value.trim() };
-  if (mode === "internal") formPayload = { mode: "internal", questions: readFormQuestions() };
+  if (mode === "internal") formPayload = { mode: "internal", quiz: $("#form-is-quiz").checked, questions: readFormQuestions() };
   try {
     const r = await api("adminSaveLesson", {
       moduleId: f.moduleId.value,
@@ -584,7 +623,7 @@ async function loadReport() {
         <span class="muted">${esc(l.module)}</span><br>
         Tempo: ${l.watchedMinutes} min${l.requiredMinutes ? ` (mín. ${l.requiredMinutes})` : ""} ·
         ${l.watched ? "aula concluída" : "aula pendente"}${l.watchedAt ? " em " + new Date(l.watchedAt).toLocaleString("pt-BR") : ""}<br>
-        Formulário: ${esc(l.form)} · Pré: ${l.pre !== null ? Math.round(l.pre * 100) + "%" : "—"} ·
+        Formulário: ${esc(l.form)}${l.formScore ? ` · Nota: ${l.formScore.score}/${l.formScore.max}${l.formScore.pending ? ` (${l.formScore.pending} livre(s) sem nota)` : ""}` : ""} · Pré: ${l.pre !== null ? Math.round(l.pre * 100) + "%" : "—"} ·
         Pós: ${l.postPassed ? "aprovado" : l.postAttempts ? `reprovado (${l.postAttempts})` : "—"}
       </div>`).join("") || "<span class='muted'>sem aulas</span>";
     tr.innerHTML = `<td>${esc(u.name)}<br><span class="muted">CRM ${esc(u.crm)}</span></td><td>${u.progressPct}%</td><td>${lessons}</td>`;
@@ -603,13 +642,40 @@ async function loadResponses() {
   const rows = r.users.flatMap((u) => u.responses.map((x) => ({ ...x, name: u.name, crm: u.crm })));
   if (!rows.length) { box.innerHTML = `<p class="muted">Ainda não há respostas.</p>`; return; }
   rows.sort((a, b) => (a.at < b.at ? 1 : -1));
-  box.innerHTML = rows.map((x) => `
-    <div class="card response">
+  box.innerHTML = rows.map((x) => {
+    const items = x.items.map((it, i) => {
+      let info = "";
+      if (x.quiz && it.type === "escolha")
+        info = `<div class="${it.gained ? "ok-text" : "fail-text"}">${it.gained ? "Certa" : "Errada · correta: " + esc(it.correctText)} · ${it.gained}/${it.points}</div>`;
+      if (x.quiz && it.type === "texto")
+        info = `<div class="grade-row">Nota: <input type="number" min="0" max="${it.points}" step="0.5" data-gi="${i}" value="${it.gained ?? ""}" class="pts"> de ${it.points}</div>`;
+      return `<li><strong>${esc(it.q)}</strong><br>${esc(it.answer)}${info}</li>`;
+    }).join("");
+    const hasFree = x.quiz && x.items.some((it) => it.type === "texto");
+    const score = x.score
+      ? `<div class="score">Nota: <strong>${x.score.score}</strong> / ${x.score.max}${x.score.pending ? ` · ${x.score.pending} resposta(s) livre(s) sem nota` : ""}</div>`
+      : "";
+    return `
+    <div class="card response" data-resp data-crm="${esc(x.crm)}" data-lesson="${esc(x.lessonId)}">
       <div class="row-inline between"><strong>${esc(x.lesson)}</strong><span class="muted">${new Date(x.at).toLocaleString("pt-BR")}</span></div>
       <div class="muted">${esc(x.name)} · CRM ${esc(x.crm)}</div>
-      <ul>${x.questions.map((q, i) => `<li><strong>${esc(q)}</strong><br>${esc(x.answers[i] ?? "")}</li>`).join("")}</ul>
-    </div>`).join("");
+      <ul>${items}</ul>
+      ${score}
+      ${hasFree ? `<button type="button" class="ghost" data-save-grades>Salvar notas das respostas livres</button>` : ""}
+    </div>`;
+  }).join("");
 }
+$("#responses-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-save-grades]");
+  if (!btn) return;
+  const card = btn.closest("[data-resp]");
+  const grades = {};
+  card.querySelectorAll("[data-gi]").forEach((inp) => { grades[inp.dataset.gi] = inp.value; });
+  try {
+    await api("adminGradeForm", { crm: card.dataset.crm, lessonId: card.dataset.lesson, grades });
+    await loadResponses();
+  } catch (err) { alert(err.message); }
+});
 $("#refresh-responses").addEventListener("click", loadResponses);
 
 // CSV (com ponto e vírgula, para abrir direto no Excel em português)
@@ -624,19 +690,20 @@ function downloadCsv(name, rows) {
 
 $("#export-progress").addEventListener("click", async () => {
   if (!reportData) await loadReport();
-  const rows = [["CRM", "Nome", "Módulo", "Aula", "Tempo (min)", "Mín. (min)", "Aula concluída", "Formulário", "Pré-teste %", "Pós aprovado", "Tentativas pós"]];
+  const rows = [["CRM", "Nome", "Módulo", "Aula", "Tempo (min)", "Mín. (min)", "Aula concluída", "Formulário", "Nota formulário", "Máx. formulário", "Pré-teste %", "Pós aprovado", "Tentativas pós"]];
   reportData.users.forEach((u) => u.lessons.forEach((l) => rows.push([
     u.crm, u.name, l.module, l.lesson, l.watchedMinutes, l.requiredMinutes, l.watched ? "sim" : "não",
-    l.form, l.pre !== null ? Math.round(l.pre * 100) : "", l.postPassed ? "sim" : "não", l.postAttempts,
+    l.form, l.formScore?.score ?? "", l.formScore?.max ?? "", l.pre !== null ? Math.round(l.pre * 100) : "", l.postPassed ? "sim" : "não", l.postAttempts,
   ])));
   downloadCsv("progresso-medicos.csv", rows);
 });
 
 $("#export-responses").addEventListener("click", async () => {
   if (!responsesData) await loadResponses();
-  const rows = [["CRM", "Nome", "Módulo", "Aula", "Data", "Pergunta", "Resposta"]];
-  responsesData.users.forEach((u) => u.responses.forEach((x) => x.questions.forEach((q, i) => rows.push([
-    u.crm, u.name, x.module, x.lesson, new Date(x.at).toLocaleString("pt-BR"), q, x.answers[i] ?? "",
+  const rows = [["CRM", "Nome", "Módulo", "Aula", "Data", "Pergunta", "Resposta", "Valor", "Nota"]];
+  responsesData.users.forEach((u) => u.responses.forEach((x) => x.items.forEach((it) => rows.push([
+    u.crm, u.name, x.module, x.lesson, new Date(x.at).toLocaleString("pt-BR"), it.q, it.answer,
+    x.quiz ? it.points : "", x.quiz ? (it.gained ?? "") : "",
   ]))));
   downloadCsv("respostas-formularios.csv", rows);
 });

@@ -108,3 +108,15 @@ select { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px
 .lrow:last-child { border-bottom: 0; }
 .response ul { margin: 8px 0 0; padding-left: 18px; font-size: .9rem; }
 .response li { margin-bottom: 8px; }
+
+/* Formulário com nota (espelho do Google Forms) */
+.ok-text { color: var(--success); font-size: .85rem; margin-top: 4px; }
+.fail-text { color: var(--danger); font-size: .85rem; margin-top: 4px; }
+.grade-row { margin-top: 6px; font-size: .9rem; }
+.grade-row input.pts, .question input.pts { width: 80px; }
+.question input.pts { padding: 6px; }
+.response .score { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
+#form-answers .question { background: var(--bg); box-shadow: 0 1px 2px rgba(0,0,0,.06); border-left: 4px solid var(--border); }
+#form-answers .question:focus-within { border-left-color: var(--accent); }
+#form-answers .question legend { font-size: 1rem; }
+#form-answers .question label.opt { padding: 6px 4px; cursor: pointer; }

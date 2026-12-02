@@ -110,19 +110,61 @@ const cleanForm = (f) => {
       throw new Error("O link precisa ser de um Google Forms (docs.google.com/forms/... ou forms.gle/...).");
     return { mode: "google", url };
   }
+  const quiz = !!f.quiz; // "Fazer como teste com nota", igual ao Google Forms
   const questions = (f.questions || []).map((q) => {
     const type = q.type === "escolha" ? "escolha" : "texto";
-    const options = type === "escolha" ? String(q.options || "").split("|").map((o) => o.trim()).filter(Boolean) : [];
-    return { q: String(q.q || "").trim(), type, options };
+    const options = type === "escolha"
+      ? (Array.isArray(q.options) ? q.options : String(q.options || "").split("|")).map((o) => String(o).trim()).filter(Boolean)
+      : [];
+    const points = q.points === "" || q.points == null ? 1 : Math.max(0, Math.min(100, Number(q.points) || 0));
+    return {
+      q: String(q.q || "").trim(),
+      type,
+      options,
+      answer: quiz && type === "escolha" ? Number(q.answer) : -1,
+      points: quiz ? points : 0,
+    };
   });
   if (!questions.length) throw new Error("O formulário precisa de pelo menos uma pergunta.");
   questions.forEach((q, i) => {
     if (!q.q) throw new Error(`Formulário, pergunta ${i + 1}: texto vazio.`);
     if (q.type === "escolha" && q.options.length < 2)
-      throw new Error(`Formulário, pergunta ${i + 1}: informe pelo menos 2 opções separadas por |.`);
+      throw new Error(`Formulário, pergunta ${i + 1}: informe pelo menos 2 opções.`);
+    if (quiz && q.type === "escolha" && !(q.answer >= 0 && q.answer < q.options.length))
+      throw new Error(`Formulário, pergunta ${i + 1}: marque a resposta correta.`);
   });
-  return { mode: "internal", questions };
+  return { mode: "internal", quiz, questions };
 };
+
+// Nota automática (múltipla escolha) + manual (resposta livre, lançada pelo admin)
+const formScoreOf = (l, rec, grades = {}) => {
+  const f = l.form;
+  if (!f || f.mode !== "internal" || !f.quiz || !rec) return null;
+  let score = 0, pending = 0, max = 0;
+  f.questions.forEach((q, i) => {
+    max += q.points;
+    if (q.type === "escolha") {
+      if (rec.answers?.[i] === q.options[q.answer]) score += q.points;
+    } else if (grades[i] === undefined || grades[i] === null) {
+      pending++;
+    } else {
+      score += Number(grades[i]);
+    }
+  });
+  return { score, max, pending };
+};
+
+const formItems = (l, rec, grades = {}) =>
+  l.form.questions.map((q, i) => {
+    const answer = rec.answers?.[i] ?? "";
+    const item = { q: q.q, type: q.type, answer, points: l.form.quiz ? q.points : null };
+    if (!l.form.quiz) return item;
+    if (q.type === "escolha") {
+      const correct = answer === q.options[q.answer];
+      return { ...item, correctText: q.options[q.answer], gained: correct ? q.points : 0 };
+    }
+    return { ...item, gained: grades[i] ?? null };
+  });
 
 const cleanLesson = (d, existing) => {
   const title = String(d.title || "").trim();
@@ -227,6 +269,7 @@ export default async (req) => {
       if (p.forms[lesson.id]) return json({ error: "Formulário já enviado." }, 400);
       const answers = cleanAnswers(lesson.form.questions, data.answers);
       p.forms[lesson.id] = { at: new Date().toISOString(), answers };
+      // A nota é calculada ao ler (formScoreOf), então nada extra é gravado aqui
       await s.setJSON(key, p);
       return json({ progress: p });
     }
@@ -331,6 +374,27 @@ export default async (req) => {
     return json({ catalog });
   }
 
+  // Nota de resposta livre (ou ajuste) feita pelo admin na aba Respostas
+  if (action === "adminGradeForm") {
+    const crm = normalizeCrm(data.crm);
+    const lesson = findLesson(await getCatalog(s), data.lessonId);
+    if (!lesson || !lesson.form?.quiz) return json({ error: "Esta aula não tem formulário com nota." }, 400);
+    const key = `progress/${crm}`;
+    const p = (await s.get(key, { type: "json" })) || emptyProgress();
+    if (!p.forms[lesson.id]) return json({ error: "Este médico ainda não respondeu o formulário." }, 400);
+    const grades = { ...(p.grades?.[lesson.id] || {}) };
+    Object.entries(data.grades || {}).forEach(([i, v]) => {
+      const q = lesson.form.questions[Number(i)];
+      if (!q || q.type !== "texto" || v === "" || v == null) return;
+      const n = Number(v);
+      if (!(n >= 0)) return;
+      grades[i] = Math.min(q.points, n);
+    });
+    p.grades = { ...(p.grades || {}), [lesson.id]: grades };
+    await s.setJSON(key, p);
+    return json({ ok: true });
+  }
+
   if (action === "adminReport" || action === "adminResponses") {
     const lessons = allLessons(await getCatalog(s));
     const { blobs } = await s.list({ prefix: "users/" });
@@ -353,6 +417,7 @@ export default async (req) => {
           watchedMinutes: Math.round(((p.time[l.id] || 0) / 60) * 10) / 10,
           requiredMinutes: l.minWatchMinutes || 0,
           form: l.form ? (p.forms[l.id] ? "respondido" : "pendente") : "—",
+          formScore: formScoreOf(l, p.forms[l.id], p.grades?.[l.id]),
           pre: p.pre[l.id]?.bestScore ?? null,
           postPassed: !!p.post[l.id]?.passed,
           postAttempts: p.post[l.id]?.attempts ?? 0,
@@ -364,8 +429,9 @@ export default async (req) => {
             lesson: l.title,
             module: l.moduleTitle,
             at: p.forms[l.id].at,
-            questions: l.form.questions.map((q) => q.q),
-            answers: p.forms[l.id].answers || [],
+            quiz: !!l.form.quiz,
+            items: formItems(l, p.forms[l.id], p.grades?.[l.id]),
+            score: formScoreOf(l, p.forms[l.id], p.grades?.[l.id]),
           })),
       });
     }
