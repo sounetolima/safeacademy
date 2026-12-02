@@ -283,10 +283,18 @@ export default async (req) => {
     return json({ token: sign({ sub: crm, role: "user", exp: Date.now() + TWELVE_HOURS }), name: user.name });
   }
 
+  // Administradores: e-mail + senha. Sem e-mail, vale só a senha inicial (ADMIN_PASSWORD) para criar os primeiros admins
   if (action === "adminLogin") {
+    const email = String(data.email || "").trim().toLowerCase();
+    if (email) {
+      const adm = await s.get(`admins/${email}`, { type: "json" });
+      if (!adm || !checkPassword(String(data.password || ""), adm.password))
+        return json({ error: "E-mail ou senha inválidos" }, 401);
+      return json({ token: sign({ sub: email, role: "admin", exp: Date.now() + TWELVE_HOURS }), email });
+    }
     if (!ADMIN_PASSWORD || !safeEq(data.password || "", ADMIN_PASSWORD))
-      return json({ error: "Senha inválida" }, 401);
-    return json({ token: sign({ sub: "admin", role: "admin", exp: Date.now() + TWELVE_HOURS }) });
+      return json({ error: "E-mail ou senha inválidos" }, 401);
+    return json({ token: sign({ sub: "bootstrap", role: "admin", exp: Date.now() + TWELVE_HOURS }), email: "" });
   }
 
   if (!auth) return json({ error: "Sessão expirada. Entre novamente." }, 401);
@@ -530,6 +538,31 @@ export default async (req) => {
     if (!crm) return json({ error: "CRM inválido" }, 400);
     await s.delete(`users/${crm}`);
     await s.delete(`progress/${crm}`);
+    return json({ ok: true });
+  }
+
+  if (action === "adminListAdmins") {
+    const { blobs } = await s.list({ prefix: "admins/" });
+    return json({ admins: blobs.map((b) => b.key.split("/")[1]) });
+  }
+
+  if (action === "adminAddAdmin") {
+    const email = String(data.email || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: "Informe um e-mail válido." }, 400);
+    const password = String(data.password || "");
+    if (password.length < 8) return json({ error: "A senha precisa ter pelo menos 8 caracteres." }, 400);
+    if (await s.get(`admins/${email}`, { type: "json" })) return json({ error: "Este administrador já existe." }, 400);
+    await s.setJSON(`admins/${email}`, { password: hashPassword(password), createdBy: auth.sub, createdAt: new Date().toISOString() });
+    return json({ ok: true, email });
+  }
+
+  // Remove administrador (não pode remover a si mesmo nem deixar o sistema sem admin)
+  if (action === "adminRemoveAdmin") {
+    const email = String(data.email || "").trim().toLowerCase();
+    if (email === auth.sub) return json({ error: "Você não pode remover o próprio acesso." }, 400);
+    const { blobs } = await s.list({ prefix: "admins/" });
+    if (blobs.length <= 1) return json({ error: "Deve haver pelo menos um administrador." }, 400);
+    await s.delete(`admins/${email}`);
     return json({ ok: true });
   }
 

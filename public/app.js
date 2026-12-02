@@ -131,8 +131,9 @@ $("#form-admin").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("#admin-error").textContent = "";
   try {
-    const r = await api("adminLogin", { password: new FormData(e.target).get("password") });
-    session = { token: r.token, role: "admin" };
+    const f = new FormData(e.target);
+    const r = await api("adminLogin", { email: f.get("email") || "", password: f.get("password") });
+    session = { token: r.token, role: "admin", email: r.email || "" };
     sessionStorage.setItem("session", JSON.stringify(session));
     await enterAdmin();
   } catch (err) { $("#admin-error").textContent = err.message; }
@@ -448,7 +449,30 @@ function activateTab(id) {
   if (id === "tab-report") loadReport();
   if (id === "tab-responses") loadResponses();
   if (id === "tab-users") loadUsers();
+  if (id === "tab-admins") loadAdmins();
 }
+
+async function loadAdmins() {
+  const r = await api("adminListAdmins");
+  const ul = $("#admins-list");
+  ul.innerHTML = r.admins.map((a) => `<li class="lrow">${esc(a)}
+    ${a === session?.email ? "<span class='muted'> (você)</span>" : `<button class="danger" data-rm-admin="${esc(a)}">Remover</button>`}</li>`).join("")
+    || "<li class='muted'>Nenhum administrador.</li>";
+  ul.querySelectorAll("[data-rm-admin]").forEach((b) => confirmTwice(b, "Confirmar remoção", async () => {
+    try { await api("adminRemoveAdmin", { email: b.dataset.rmAdmin }); loadAdmins(); }
+    catch (err) { alert(err.message); }
+  }));
+}
+$("#form-add-admin").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try {
+    await api("adminAddAdmin", { email: f.get("email"), password: f.get("password") });
+    $("#admin-add-msg").textContent = "";
+    e.target.reset();
+    loadAdmins();
+  } catch (err) { $("#admin-add-msg").textContent = err.message; $("#admin-add-msg").style.color = "var(--danger)"; }
+});
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => activateTab(b.dataset.tab)));
 
 // Exclusão em dois cliques: o primeiro clique pede confirmação no próprio botão

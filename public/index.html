@@ -44,7 +44,8 @@
     <details class="admin-entry">
       <summary>Acesso do administrador</summary>
       <form id="form-admin">
-        <label>Senha de administrador<input name="password" type="password" required></label>
+        <label>E-mail<input name="email" type="email" autocomplete="username"></label>
+        <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
         <button type="submit" class="ghost">Entrar como administrador</button>
         <p class="error" id="admin-error"></p>
       </form>
@@ -81,6 +82,7 @@
       <button data-tab="tab-report" class="ghost">Acompanhamento</button>
       <button data-tab="tab-responses" class="ghost">Respostas</button>
       <button data-tab="tab-users" class="ghost">Médicos</button>
+      <button data-tab="tab-admins" class="ghost">Administradores</button>
     </div>
 
     <div id="tab-modules" class="tab">
@@ -125,6 +127,23 @@
         </div>
         <p class="muted small">Formulários do Google Forms guardam as respostas no próprio Google Forms. Aqui aparecem só os criados no site.</p>
         <div id="responses-list"></div>
+      </div>
+    </div>
+
+    <div id="tab-admins" class="tab hidden">
+      <div class="card narrow">
+        <h2>Novo administrador</h2>
+        <p class="muted small">Um administrador pode criar outros administradores.</p>
+        <form id="form-add-admin">
+          <label>E-mail<input name="email" type="email" required></label>
+          <label>Senha inicial (mín. 8 caracteres)<input name="password" type="password" minlength="8" required></label>
+          <button type="submit">Adicionar administrador</button>
+          <p class="error" id="admin-add-msg"></p>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Administradores cadastrados</h2>
+        <ul id="admins-list"></ul>
       </div>
     </div>
 
