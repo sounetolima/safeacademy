@@ -3,7 +3,11 @@ const $$ = (s) => document.querySelectorAll(s);
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const HEARTBEAT_MS = 15000;
 
+// Duas entradas separadas: "/" para os médicos e "/admin" para os administradores
+const ADMIN_PAGE = /\/admin\/?$/.test(location.pathname);
 let session = JSON.parse(sessionStorage.getItem("session") || "null");
+// Cada página só retoma a sessão do seu tipo de usuário
+if (session && (session.role === "admin") !== ADMIN_PAGE) { session = null; sessionStorage.removeItem("session"); }
 let catalog = { modules: [] };
 let progress = { watched: {}, time: {}, pre: {}, post: {}, forms: {} };
 let current = { moduleId: null, lessonId: null, timer: null };
@@ -1109,6 +1113,21 @@ $("#import-run").addEventListener("click", async () => {
 $("#refresh-users").addEventListener("click", loadUsers);
 
 // ---------- Início ----------
+// Monta a tela de entrada conforme a página
+{
+  const adminBox = $(".admin-entry");
+  if (ADMIN_PAGE) {
+    $("#login-title").textContent = "Área do administrador";
+    $("#show-login").parentElement.classList.add("hidden");
+    $("#form-login").classList.add("hidden");
+    $("#form-first").classList.add("hidden");
+    adminBox.open = true;
+    adminBox.querySelector("summary").remove();
+    document.title = "Administração · Corpo Clínico CONSTAT";
+  } else {
+    adminBox.remove();
+  }
+}
 if (session?.token) {
   (session.role === "admin" ? enterAdmin() : enterUser()).catch(() => logout());
 } else {
