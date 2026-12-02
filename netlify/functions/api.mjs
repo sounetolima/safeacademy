@@ -250,6 +250,16 @@ export default async (req) => {
     return json({ token: sign({ sub: crm, role: "user", exp: Date.now() + TWELVE_HOURS }), name: user.name });
   }
 
+  // Login em duas etapas: o médico informa só o CRM e recebe o próximo passo (só o primeiro nome é mostrado)
+  if (action === "checkCrm") {
+    const crm = normalizeCrm(data.crm);
+    const user = crm && (await s.get(`users/${crm}`, { type: "json" }));
+    if (!user) return json({ status: "nao_cadastrado" });
+    const firstName = String(user.name || "").trim().split(/\s+/)[0] || "";
+    const status = !user.password ? "primeiro_acesso" : user.mustChange ? "senha_provisoria" : "senha";
+    return json({ status, firstName });
+  }
+
   // Primeiro acesso (sem senha ainda) ou troca da senha provisória após reset do admin
   if (action === "setupAccount") {
     const crm = normalizeCrm(data.crm);
@@ -262,6 +272,13 @@ export default async (req) => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: "Informe um e-mail válido." }, 400);
     const newPassword = String(data.newPassword || "");
     if (newPassword.length < 8) return json({ error: "A senha precisa ter pelo menos 8 caracteres." }, 400);
+    // E-mail é único: o reset por e-mail precisa saber exatamente de quem é
+    const { blobs: all } = await s.list({ prefix: "users/" });
+    for (const b of all) {
+      if (b.key === `users/${crm}`) continue;
+      const other = await s.get(b.key, { type: "json" });
+      if (other?.email === email) return json({ error: "Este e-mail já está em uso por outro médico." }, 400);
+    }
     await s.setJSON(`users/${crm}`, { ...user, email, password: hashPassword(newPassword), mustChange: false });
     return json({ token: sign({ sub: crm, role: "user", exp: Date.now() + TWELVE_HOURS }), name: user.name });
   }
@@ -505,6 +522,15 @@ export default async (req) => {
     if (await s.get(`users/${crm}`, { type: "json" })) return json({ error: "Este CRM já está cadastrado." }, 400);
     await s.setJSON(`users/${crm}`, { name: String(data.name).trim(), email: "", password: null, mustChange: false, turmaIds: [] });
     return json({ ok: true, crm });
+  }
+
+  // Excluir médico (cadastro e progresso)
+  if (action === "adminDeleteUser") {
+    const crm = normalizeCrm(data.crm);
+    if (!crm) return json({ error: "CRM inválido" }, 400);
+    await s.delete(`users/${crm}`);
+    await s.delete(`progress/${crm}`);
+    return json({ ok: true });
   }
 
   if (action === "adminTurmas") return json({ turmas: await getTurmas(s) });

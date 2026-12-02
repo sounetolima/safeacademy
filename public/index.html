@@ -27,14 +27,14 @@
     <h1 id="login-title">Entrar</h1>
     <form id="form-login">
       <label>CRM<input name="crm" inputmode="numeric" autocomplete="username" required></label>
-      <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
-      <button type="submit">Entrar</button>
+      <label id="login-pass-wrap" class="hidden">Senha<input name="password" type="password" autocomplete="current-password"></label>
+      <button type="submit" id="login-submit">Continuar</button>
       <p class="error" id="login-error"></p>
     </form>
     <form id="form-first" class="hidden">
-      <p class="muted small">Informe seu CRM e crie seu e-mail e sua senha. Se a administração redefiniu sua senha, use a senha provisória (CRM#10).</p>
-      <label>CRM<input name="crm" inputmode="numeric" required></label>
-      <label>Senha provisória (só se a administração redefiniu)<input name="currentPassword" type="password" autocomplete="off"></label>
+      <p id="first-hello" class="muted small"></p>
+      <input type="hidden" name="crm">
+      <label id="first-current-wrap" class="hidden">Senha provisória (CRM#10)<input name="currentPassword" type="password" autocomplete="off"></label>
       <label>E-mail (para recuperar a senha)<input name="email" type="email" autocomplete="email" required></label>
       <label>Nova senha (mínimo 8 caracteres)<input name="newPassword" type="password" minlength="8" autocomplete="new-password" required></label>
       <label>Confirmar nova senha<input name="confirm" type="password" minlength="8" autocomplete="new-password" required></label>

@@ -37,16 +37,32 @@ function logout() {
 }
 
 // ---------- Login ----------
+// Login em duas etapas: primeiro o CRM; o sistema diz o próximo passo e mostra só o primeiro nome
+let loginStep = "crm";
 $("#form-login").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("#login-error").textContent = "";
   const f = new FormData(e.target);
+  const crm = f.get("crm");
   try {
-    const r = await api("login", { crm: f.get("crm"), password: f.get("password") });
+    if (loginStep === "crm") {
+      const c = await api("checkCrm", { crm });
+      if (c.status === "nao_cadastrado") { $("#login-error").textContent = "CRM não encontrado. Procure a administração."; return; }
+      if (c.status === "primeiro_acesso" || c.status === "senha_provisoria") {
+        showFirstAccess({ crm, firstName: c.firstName, provisional: c.status === "senha_provisoria" });
+        return;
+      }
+      loginStep = "senha";
+      $("#login-pass-wrap").classList.remove("hidden");
+      $("#login-pass-wrap input").required = true;
+      $("#login-submit").textContent = "Entrar";
+      $("#login-error").textContent = `Olá, ${c.firstName}! Digite sua senha.`;
+      $("#login-pass-wrap input").focus();
+      return;
+    }
+    const r = await api("login", { crm, password: f.get("password") });
     if (r.setup) {
-      // Senha provisória: leva o médico para criar e-mail e senha
-      showFirstAccess({ crm: f.get("crm"), currentPassword: f.get("password") });
-      $("#first-error").textContent = "Crie seu e-mail e uma nova senha para continuar.";
+      showFirstAccess({ crm, firstName: String(r.name || "").split(" ")[0], provisional: true, currentPassword: f.get("password") });
       return;
     }
     session = { token: r.token, role: "user", name: r.name };
@@ -56,27 +72,42 @@ $("#form-login").addEventListener("submit", async (e) => {
 });
 
 // Alternância entre Entrar e Primeiro acesso
-function showFirstAccess(prefill = {}) {
+function resetLoginForm(title) {
+  loginStep = "crm";
+  $("#form-login").reset();
+  $("#login-pass-wrap").classList.add("hidden");
+  $("#login-pass-wrap input").required = false;
+  $("#login-submit").textContent = "Continuar";
+  $("#login-error").textContent = "";
+  $("#form-login").classList.remove("hidden");
+  $("#form-first").classList.add("hidden");
+  $("#login-title").textContent = title;
+}
+// Criar e-mail e senha: vem do primeiro acesso ou de senha provisória do admin
+function showFirstAccess({ crm, firstName, provisional, currentPassword } = {}) {
   $("#form-login").classList.add("hidden");
   $("#form-first").classList.remove("hidden");
-  $("#show-first").classList.remove("ghost");
-  $("#show-login").classList.add("ghost");
   $("#login-title").textContent = "Primeiro acesso";
   $("#login-error").textContent = "";
+  $("#first-error").textContent = "";
   const ff = $("#form-first");
-  if (prefill.crm) ff.crm.value = prefill.crm;
-  if (prefill.currentPassword) ff.currentPassword.value = prefill.currentPassword;
+  ff.crm.value = crm || "";
+  ff.currentPassword.value = currentPassword || "";
+  $("#first-current-wrap").classList.toggle("hidden", !provisional);
+  $("#first-hello").textContent = firstName
+    ? `Olá, ${firstName}! ${provisional ? "Crie seu e-mail e uma nova senha para continuar." : "Para o primeiro acesso, crie seu e-mail e sua senha."}`
+    : "Crie seu e-mail e sua senha.";
 }
-function showLogin() {
-  $("#form-first").classList.add("hidden");
-  $("#form-login").classList.remove("hidden");
+$("#show-first").addEventListener("click", () => {
+  $("#show-first").classList.remove("ghost");
+  $("#show-login").classList.add("ghost");
+  resetLoginForm("Primeiro acesso");
+});
+$("#show-login").addEventListener("click", () => {
   $("#show-login").classList.remove("ghost");
   $("#show-first").classList.add("ghost");
-  $("#login-title").textContent = "Entrar";
-  $("#first-error").textContent = "";
-}
-$("#show-first").addEventListener("click", () => showFirstAccess());
-$("#show-login").addEventListener("click", showLogin);
+  resetLoginForm("Entrar");
+});
 
 $("#form-first").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -819,8 +850,12 @@ function renderUsers() {
     const tr = document.createElement("tr");
     tr.innerHTML = `<td>${esc(u.crm)}</td><td>${esc(u.name)}</td><td>${esc(u.email || "—")}</td><td>${esc(u.status)}</td>
       <td>${u.turmas.length ? u.turmas.map(esc).join("<br>") : "<span class='muted'>—</span>"}</td>
-      <td><button class="ghost" data-turmas>Turmas</button> <button class="ghost" data-reset>Redefinir senha</button></td>`;
+      <td><button class="ghost" data-turmas>Turmas</button> <button class="ghost" data-reset>Redefinir senha</button> <button class="danger" data-del-user>Excluir</button></td>`;
     tr.querySelector("[data-turmas]").onclick = () => openTurmaPicker(u, tr);
+    confirmTwice(tr.querySelector("[data-del-user]"), "Confirmar exclusão", async () => {
+      await api("adminDeleteUser", { crm: u.crm });
+      loadUsers();
+    });
     confirmTwice(tr.querySelector("[data-reset]"), "Confirmar redefinição", async () => {
       const res = await api("adminResetUser", { crm: u.crm });
       alert(`Senha provisória de ${u.name}: ${res.provisional}\n\nO médico entra com o CRM e essa senha e cria o e-mail e a nova senha.`);
