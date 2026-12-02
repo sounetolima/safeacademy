@@ -71,6 +71,20 @@ const removeTurmasFromUsers = async (s, ids) => {
       await s.setJSON(b.key, { ...u, turmaIds: u.turmaIds.filter((id) => !ids.includes(id)) });
   }
 };
+// Controle por turma: médico sem turmaIds (cadastro anterior) vê tudo;
+// módulo sem turmas liberadas é aberto a todos
+const canSeeModule = (u, m) =>
+  !u || !u.turmaIds || !(m.turmaIds?.length) || m.turmaIds.some((id) => u.turmaIds.includes(id));
+
+const studentLesson = async (s, auth, lessonId) => {
+  const c = await getCatalog(s);
+  const lesson = findLesson(c, lessonId);
+  if (!lesson || auth.role !== "user") return lesson;
+  const u = await s.get(`users/${auth.sub}`, { type: "json" });
+  const mod = c.modules.find((m) => m.lessons.some((l) => l.id === lessonId));
+  return mod && canSeeModule(u, mod) ? lesson : null;
+};
+
 const turmaLabel = (t, id) => {
   const c = t.classes.find((x) => x.id === id);
   if (!c) return null;
@@ -261,7 +275,11 @@ export default async (req) => {
   if (!auth) return json({ error: "Sessão expirada. Entre novamente." }, 401);
 
   // ---------- Aluno ----------
-  if (action === "catalog") return json({ catalog: studentCatalog(await getCatalog(s)) });
+  if (action === "catalog") {
+    const c = await getCatalog(s);
+    const u = auth.role === "user" ? await s.get(`users/${auth.sub}`, { type: "json" }) : null;
+    return json({ catalog: studentCatalog({ modules: c.modules.filter((m) => canSeeModule(u, m)) }) });
+  }
 
   if (action === "progress") {
     if (auth.role !== "user") return json({ error: "Acesso negado" }, 403);
@@ -272,11 +290,11 @@ export default async (req) => {
   // Tempo de permanência na aula: o navegador envia a cada 15 s, com a aba visível
   if (action === "heartbeat") {
     if (auth.role !== "user") return json({ error: "Acesso negado" }, 403);
-    const lesson = findLesson(await getCatalog(s), data.lessonId);
+    const lesson = await studentLesson(s, auth, data.lessonId);
     if (!lesson) return json({ error: "Aula não encontrada" }, 404);
     const key = `progress/${auth.sub}`;
     const p = (await s.get(key, { type: "json" })) || emptyProgress();
-    const add = Math.min(Math.max(Number(data.seconds) || 0, 0), MAX_HEARTBEAT_SECONDS);
+    const add =Math.min(Math.max(Number(data.seconds) || 0, 0), MAX_HEARTBEAT_SECONDS);
     p.time[lesson.id] = (p.time[lesson.id] || 0) + add;
     await s.setJSON(key, p);
     return json({ progress: p });
@@ -284,7 +302,7 @@ export default async (req) => {
 
   if (["markWatched", "submitForm", "markFormDone", "submitQuiz"].includes(action)) {
     if (auth.role !== "user") return json({ error: "Acesso negado" }, 403);
-    const lesson = findLesson(await getCatalog(s), data.lessonId);
+    const lesson = await studentLesson(s, auth, data.lessonId);
     if (!lesson) return json({ error: "Aula não encontrada" }, 404);
     const key = `progress/${auth.sub}`;
     const p = (await s.get(key, { type: "json" })) || emptyProgress();
@@ -554,7 +572,30 @@ export default async (req) => {
     return json({ ok: true });
   }
 
-  // Importação em lote: pula CRMs já cadastrados e repetidos no arquivo; não sobrescreve ninguém
+  // Lê uma planilha do Google Sheets compartilhada com "qualquer pessoa com o link" (primeira aba, em CSV)
+  if (action === "adminImportSheet") {
+    const m = String(data.url || "").match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]+)/);
+    if (!m) return json({ error: "Cole o link de uma planilha do Google Sheets." }, 400);
+    const res = await fetch(`https://docs.google.com/spreadsheets/d/${m[1]}/export?format=csv`, { redirect: "follow" });
+    if (!res.ok || !/text\/csv/.test(res.headers.get("content-type") || ""))
+      return json({ error: "Não consegui abrir a planilha. Confira se ela está compartilhada como 'qualquer pessoa com o link'." }, 400);
+    const csv = await res.text();
+    if (csv.length > 2_000_000) return json({ error: "Planilha grande demais." }, 400);
+    return json({ csv });
+  }
+
+  // Define em quais turmas um módulo aparece (vazio = aberto a todos)
+  if (action === "adminSetModuleTurmas") {
+    const catalog = await getCatalog(s);
+    const m = catalog.modules.find((x) => x.id === data.id);
+    if (!m) return json({ error: "Módulo não encontrado" }, 404);
+    const t = await getTurmas(s);
+    m.turmaIds = [...new Set((data.turmaIds || []).filter((id) => t.classes.some((c) => c.id === id)))];
+    await saveCatalog(s, catalog);
+    return json({ catalog });
+  }
+
+  // Importação em lote: não cria CRM repetido; em CRM já cadastrado, só acrescenta turmas
   if (action === "adminImportUsers") {
     const rows = Array.isArray(data.rows) ? data.rows.slice(0, 2000) : [];
     const t = await getTurmas(s);
@@ -566,7 +607,6 @@ export default async (req) => {
       const crm = normalizeCrm(r.crm);
       const name = String(r.name || "").trim();
       if (!crm || !name) { results.push({ crm: r.crm || "", name, status: "erro", msg: "CRM e nome são obrigatórios" }); continue; }
-      if (seen.has(crm)) { results.push({ crm, name, status: "já cadastrado" }); continue; }
       const ids = [];
       let bad = null;
       String(r.turmas || "").split("|").map((x) => x.trim()).filter(Boolean).forEach((entry) => {
@@ -577,6 +617,19 @@ export default async (req) => {
         else ids.push(cls.id);
       });
       if (bad) { results.push({ crm, name, status: "erro", msg: bad }); continue; }
+      if (seen.has(crm)) {
+        // Já cadastrado: só acrescenta turmas; nome, senha e e-mail não mudam
+        const existing = await s.get(`users/${crm}`, { type: "json" });
+        const before = existing.turmaIds || [];
+        const merged = [...new Set([...before, ...ids])];
+        if (ids.length && merged.length !== before.length) {
+          await s.setJSON(`users/${crm}`, { ...existing, turmaIds: merged });
+          results.push({ crm, name, status: "já cadastrado · turmas acrescentadas" });
+        } else {
+          results.push({ crm, name, status: "já cadastrado" });
+        }
+        continue;
+      }
       await s.setJSON(`users/${crm}`, { name, email: "", password: null, mustChange: false, turmaIds: [...new Set(ids)] });
       seen.add(crm);
       created++;

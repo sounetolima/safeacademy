@@ -382,9 +382,33 @@ async function enterAdmin() {
 }
 
 async function loadAdminCatalog() {
-  const r = await api("adminCatalog");
+  const [r, t] = await Promise.all([api("adminCatalog"), api("adminTurmas")]);
   catalog = r.catalog;
+  turmasData = t.turmas;
   renderAdminModules();
+}
+
+// Turmas que podem ver o módulo (sem marcação = todos)
+function openModuleTurmaPicker(m, card) {
+  const existing = card.querySelector("[data-picker]");
+  if (existing) { existing.remove(); return; }
+  const picker = document.createElement("div");
+  picker.dataset.picker = "1";
+  picker.className = "card";
+  const boxes = turmasData.courses.map((c) => {
+    const list = turmasData.classes.filter((x) => x.courseId === c.id);
+    return `<div><strong>${esc(c.name)}</strong><br>` +
+      (list.length ? list.map((x) => `<label class="opt"><input type="checkbox" value="${x.id}" ${(m.turmaIds || []).includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("") : "<span class='muted'>sem turmas</span>") +
+      `</div>`;
+  }).join("") || "<span class='muted'>Crie cursos e turmas na aba Médicos.</span>";
+  picker.innerHTML = `<p class="muted small">Marque as turmas que veem este módulo. Sem marcação, todos veem.</p>${boxes}
+    <div class="row-inline end"><button type="button" data-save-mod-turmas>Salvar</button></div>`;
+  picker.querySelector("[data-save-mod-turmas]").onclick = async () => {
+    const turmaIds = Array.from(picker.querySelectorAll("input[type=checkbox]:checked")).map((i) => i.value);
+    try { const r = await api("adminSetModuleTurmas", { id: m.id, turmaIds }); catalog = r.catalog; renderAdminModules(); }
+    catch (err) { alert(err.message); }
+  };
+  card.append(picker);
 }
 
 function activateTab(id) {
@@ -420,7 +444,7 @@ function renderAdminModules() {
     card.innerHTML = `
       <h2>${esc(m.title)}</h2>
       <p>${esc(m.description)}</p>
-      <div class="meta">${m.lessons.length} aula(s)</div>
+      <div class="meta">${m.lessons.length} aula(s) · Acesso: ${m.turmaIds?.length ? m.turmaIds.map((id) => esc((turmasData.classes.find((c) => c.id === id) || {}).name || "?")).join(", ") : "todas as turmas"}</div>
       <ul class="lesson-admin">
         ${m.lessons.map((l, i) => `<li>
           <span>${i + 1}. ${esc(l.title)}</span>
@@ -434,9 +458,11 @@ function renderAdminModules() {
       <div class="actions">
         <button data-add>+ Aula</button>
         <button class="ghost" data-edit-mod>Editar módulo</button>
+        <button class="ghost" data-mod-turmas>Turmas com acesso</button>
         <button class="danger" data-del-mod>Excluir módulo</button>
       </div>`;
     card.querySelector("[data-add]").onclick = () => openLessonEditor(m.id, null);
+    card.querySelector("[data-mod-turmas]").onclick = () => openModuleTurmaPicker(m, card);
     card.querySelector("[data-edit-mod]").onclick = async () => {
       const title = prompt("Título do módulo:", m.title);
       if (title === null) return;
@@ -899,9 +925,14 @@ $("#export-users").addEventListener("click", () => {
 });
 $("#import-run").addEventListener("click", async () => {
   const file = $("#import-file").files[0];
+  const sheetUrl = $("#sheet-url").value.trim();
   const out = $("#import-result");
-  if (!file) { out.textContent = "Escolha o arquivo CSV."; return; }
-  const rows = parseCsv(await file.text());
+  if (!file && !sheetUrl) { out.textContent = "Escolha o arquivo CSV ou cole o link da planilha."; return; }
+  let text;
+  try {
+    text = sheetUrl ? (await api("adminImportSheet", { url: sheetUrl })).csv : await file.text();
+  } catch (err) { out.textContent = err.message; return; }
+  const rows = parseCsv(text);
   const header = rows.shift().map((h) => h.trim().toLowerCase());
   const idx = { crm: header.indexOf("crm"), name: header.indexOf("nome"), turmas: header.indexOf("turmas") };
   if (idx.crm < 0 || idx.name < 0) { out.textContent = "O arquivo precisa das colunas CRM e Nome."; return; }
