@@ -110,8 +110,10 @@ select { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px
 .response li { margin-bottom: 8px; }
 
 /* Opções da múltipla escolha: o texto ocupa o espaço livre */
-.opt-row [data-fopt] { flex: 1; min-width: 0; width: auto; }
-.opt-row input[type=radio] { flex: none; width: auto; margin: 0; }
+.opt-row { display: flex; align-items: center; gap: 8px; }
+.opt-row input[type=radio] { flex: 0 0 18px; width: 18px; height: 18px; padding: 0; margin: 0; cursor: pointer; }
+.opt-row input[type=text] { flex: 1 1 0; width: auto; min-width: 0; }
+.opt-row button { flex: 0 0 auto; }
 
 /* Formulário com nota (espelho do Google Forms) */
 .ok-text { color: var(--success); font-size: .85rem; margin-top: 4px; }
