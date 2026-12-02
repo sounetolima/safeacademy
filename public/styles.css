@@ -109,6 +109,10 @@ select { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px
 .response ul { margin: 8px 0 0; padding-left: 18px; font-size: .9rem; }
 .response li { margin-bottom: 8px; }
 
+/* Opções da múltipla escolha: o texto ocupa o espaço livre */
+.opt-row [data-fopt] { flex: 1; min-width: 0; width: auto; }
+.opt-row input[type=radio] { flex: none; width: auto; margin: 0; }
+
 /* Formulário com nota (espelho do Google Forms) */
 .ok-text { color: var(--success); font-size: .85rem; margin-top: 4px; }
 .fail-text { color: var(--danger); font-size: .85rem; margin-top: 4px; }

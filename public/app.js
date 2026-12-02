@@ -496,7 +496,11 @@ function formQuestionBlock(q) {
   const optsBox = fs.querySelector("[data-opts]");
   const list = type === "escolha" && q?.options?.length ? q.options : ["", ""];
   list.forEach((o, j) => optsBox.append(formOptionRow(uid, o, type === "escolha" && q?.answer === j)));
-  fs.querySelector("[data-add-opt]").onclick = () => optsBox.append(formOptionRow(uid, "", false));
+  fs.querySelector("[data-add-opt]").onclick = () => {
+    optsBox.append(formOptionRow(uid, "", false));
+    applyQuizMode(); // a bolinha da nova opção segue o estado do "teste com nota"
+    optsBox.lastElementChild.querySelector("[data-fopt]").focus();
+  };
   fs.querySelector("[data-ftype]").onchange = (e) => fs.querySelector("[data-escolha]").classList.toggle("hidden", e.target.value !== "escolha");
   fs.querySelector("[data-remove]").onclick = () => fs.remove();
   return fs;
