@@ -20,12 +20,26 @@
 
   <!-- Login -->
   <section id="view-login" class="card narrow">
-    <h1>Entrar</h1>
+    <div class="tabs">
+      <button type="button" id="show-login">Entrar</button>
+      <button type="button" id="show-first" class="ghost">Primeiro acesso</button>
+    </div>
+    <h1 id="login-title">Entrar</h1>
     <form id="form-login">
       <label>CRM<input name="crm" inputmode="numeric" autocomplete="username" required></label>
       <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
       <button type="submit">Entrar</button>
       <p class="error" id="login-error"></p>
+    </form>
+    <form id="form-first" class="hidden">
+      <p class="muted small">Informe seu CRM e crie seu e-mail e sua senha. Se a administração redefiniu sua senha, use a senha provisória (CRM#10).</p>
+      <label>CRM<input name="crm" inputmode="numeric" required></label>
+      <label>Senha provisória (só se a administração redefiniu)<input name="currentPassword" type="password" autocomplete="off"></label>
+      <label>E-mail (para recuperar a senha)<input name="email" type="email" autocomplete="email" required></label>
+      <label>Nova senha (mínimo 8 caracteres)<input name="newPassword" type="password" minlength="8" autocomplete="new-password" required></label>
+      <label>Confirmar nova senha<input name="confirm" type="password" minlength="8" autocomplete="new-password" required></label>
+      <button type="submit">Salvar e entrar</button>
+      <p class="error" id="first-error"></p>
     </form>
     <details class="admin-entry">
       <summary>Acesso do administrador</summary>
@@ -117,13 +131,25 @@
     <div id="tab-users" class="tab hidden">
       <div class="card narrow">
         <h2>Cadastrar médico</h2>
+        <p class="muted small">Cadastre só o CRM e o nome. No primeiro acesso, o médico cria o e-mail e a senha.</p>
         <form id="form-create">
           <label>CRM<input name="crm" inputmode="numeric" required></label>
           <label>Nome<input name="name" required></label>
-          <label>Senha inicial (mín. 8 caracteres)<input name="password" type="password" minlength="8" required></label>
           <button type="submit">Cadastrar</button>
           <p class="error" id="create-msg"></p>
         </form>
+      </div>
+      <div class="card">
+        <div class="row-inline between">
+          <h2>Médicos cadastrados</h2>
+          <button class="ghost" id="refresh-users">Atualizar</button>
+        </div>
+        <div class="table-wrap">
+          <table id="users-table">
+            <thead><tr><th>CRM</th><th>Nome</th><th>E-mail</th><th>Situação</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </div>
     </div>
   </section>

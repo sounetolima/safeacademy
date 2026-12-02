@@ -206,8 +206,27 @@ export default async (req) => {
   if (action === "login") {
     const crm = normalizeCrm(data.crm);
     const user = crm && (await s.get(`users/${crm}`, { type: "json" }));
+    if (user && !user.password) return json({ error: "Primeiro acesso: use a aba Primeiro acesso." }, 401);
     if (!user || !checkPassword(String(data.password || ""), user.password))
       return json({ error: "CRM ou senha inválidos" }, 401);
+    // Senha provisória (reset do admin): o médico cria e-mail e senha antes de entrar
+    if (user.mustChange) return json({ setup: true, crm, name: user.name });
+    return json({ token: sign({ sub: crm, role: "user", exp: Date.now() + TWELVE_HOURS }), name: user.name });
+  }
+
+  // Primeiro acesso (sem senha ainda) ou troca da senha provisória após reset do admin
+  if (action === "setupAccount") {
+    const crm = normalizeCrm(data.crm);
+    const user = crm && (await s.get(`users/${crm}`, { type: "json" }));
+    if (!user) return json({ error: "CRM não cadastrado. Procure a administração." }, 404);
+    if (user.password && !user.mustChange) return json({ error: "Este CRM já tem acesso. Entre com sua senha." }, 400);
+    if (user.password && !checkPassword(String(data.currentPassword || ""), user.password))
+      return json({ error: "Senha provisória incorreta." }, 401);
+    const email = String(data.email || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: "Informe um e-mail válido." }, 400);
+    const newPassword = String(data.newPassword || "");
+    if (newPassword.length < 8) return json({ error: "A senha precisa ter pelo menos 8 caracteres." }, 400);
+    await s.setJSON(`users/${crm}`, { ...user, email, password: hashPassword(newPassword), mustChange: false });
     return json({ token: sign({ sub: crm, role: "user", exp: Date.now() + TWELVE_HOURS }), name: user.name });
   }
 
@@ -439,12 +458,38 @@ export default async (req) => {
     return json({ users, lessons: lessons.map((l) => ({ id: l.id, title: l.title })) });
   }
 
+  // Cadastro só com CRM e nome: o médico escolhe e-mail e senha no primeiro acesso
   if (action === "adminCreateUser") {
     const crm = normalizeCrm(data.crm);
-    if (!crm || !data.name || !data.password || data.password.length < 8)
-      return json({ error: "Informe CRM, nome e senha (mínimo 8 caracteres)." }, 400);
-    await s.setJSON(`users/${crm}`, { name: String(data.name).trim(), password: hashPassword(data.password) });
+    if (!crm || !String(data.name || "").trim()) return json({ error: "Informe CRM e nome." }, 400);
+    if (await s.get(`users/${crm}`, { type: "json" })) return json({ error: "Este CRM já está cadastrado." }, 400);
+    await s.setJSON(`users/${crm}`, { name: String(data.name).trim(), email: "", password: null, mustChange: false });
     return json({ ok: true, crm });
+  }
+
+  // Reset pelo admin: senha provisória = CRM + "#10"; o médico troca no próximo login
+  if (action === "adminResetUser") {
+    const crm = normalizeCrm(data.crm);
+    const user = crm && (await s.get(`users/${crm}`, { type: "json" }));
+    if (!user) return json({ error: "Médico não encontrado" }, 404);
+    const provisional = `${crm}#10`;
+    await s.setJSON(`users/${crm}`, { ...user, password: hashPassword(provisional), mustChange: true });
+    return json({ ok: true, provisional });
+  }
+
+  if (action === "adminUsers") {
+    const { blobs } = await s.list({ prefix: "users/" });
+    const users = [];
+    for (const b of blobs) {
+      const u = await s.get(b.key, { type: "json" });
+      users.push({
+        crm: b.key.split("/")[1],
+        name: u.name,
+        email: u.email || "",
+        status: !u.password ? "primeiro acesso pendente" : u.mustChange ? "senha provisória" : "ativo",
+      });
+    }
+    return json({ users });
   }
 
   return json({ error: "Ação desconhecida" }, 400);

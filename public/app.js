@@ -43,10 +43,57 @@ $("#form-login").addEventListener("submit", async (e) => {
   const f = new FormData(e.target);
   try {
     const r = await api("login", { crm: f.get("crm"), password: f.get("password") });
+    if (r.setup) {
+      // Senha provisória: leva o médico para criar e-mail e senha
+      showFirstAccess({ crm: f.get("crm"), currentPassword: f.get("password") });
+      $("#first-error").textContent = "Crie seu e-mail e uma nova senha para continuar.";
+      return;
+    }
     session = { token: r.token, role: "user", name: r.name };
     sessionStorage.setItem("session", JSON.stringify(session));
     await enterUser();
   } catch (err) { $("#login-error").textContent = err.message; }
+});
+
+// Alternância entre Entrar e Primeiro acesso
+function showFirstAccess(prefill = {}) {
+  $("#form-login").classList.add("hidden");
+  $("#form-first").classList.remove("hidden");
+  $("#show-first").classList.remove("ghost");
+  $("#show-login").classList.add("ghost");
+  $("#login-title").textContent = "Primeiro acesso";
+  $("#login-error").textContent = "";
+  const ff = $("#form-first");
+  if (prefill.crm) ff.crm.value = prefill.crm;
+  if (prefill.currentPassword) ff.currentPassword.value = prefill.currentPassword;
+}
+function showLogin() {
+  $("#form-first").classList.add("hidden");
+  $("#form-login").classList.remove("hidden");
+  $("#show-login").classList.remove("ghost");
+  $("#show-first").classList.add("ghost");
+  $("#login-title").textContent = "Entrar";
+  $("#first-error").textContent = "";
+}
+$("#show-first").addEventListener("click", () => showFirstAccess());
+$("#show-login").addEventListener("click", showLogin);
+
+$("#form-first").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  $("#first-error").textContent = "";
+  if (f.get("newPassword") !== f.get("confirm")) { $("#first-error").textContent = "As senhas não conferem."; return; }
+  try {
+    const r = await api("setupAccount", {
+      crm: f.get("crm"),
+      currentPassword: f.get("currentPassword"),
+      email: f.get("email"),
+      newPassword: f.get("newPassword"),
+    });
+    session = { token: r.token, role: "user", name: r.name };
+    sessionStorage.setItem("session", JSON.stringify(session));
+    await enterUser();
+  } catch (err) { $("#first-error").textContent = err.message; }
 });
 
 $("#form-admin").addEventListener("submit", async (e) => {
@@ -345,6 +392,7 @@ function activateTab(id) {
   $$(".tabs button").forEach((b) => b.classList.toggle("ghost", b.dataset.tab !== id));
   if (id === "tab-report") loadReport();
   if (id === "tab-responses") loadResponses();
+  if (id === "tab-users") loadUsers();
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => activateTab(b.dataset.tab)));
 
@@ -717,12 +765,32 @@ $("#form-create").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   try {
-    await api("adminCreateUser", { crm: f.get("crm"), name: f.get("name"), password: f.get("password") });
-    $("#create-msg").textContent = "Médico cadastrado.";
+    await api("adminCreateUser", { crm: f.get("crm"), name: f.get("name") });
+    $("#create-msg").textContent = "Médico cadastrado. Ele faz o primeiro acesso com o CRM.";
     $("#create-msg").style.color = "var(--success)";
     e.target.reset();
+    loadUsers();
   } catch (err) { $("#create-msg").textContent = err.message; $("#create-msg").style.color = "var(--danger)"; }
 });
+
+// Lista de médicos com reset de senha pelo admin (senha provisória CRM#10)
+async function loadUsers() {
+  const r = await api("adminUsers");
+  const tbody = $("#users-table tbody");
+  tbody.innerHTML = "";
+  if (!r.users.length) tbody.innerHTML = `<tr><td colspan="5" class="muted">Nenhum médico cadastrado.</td></tr>`;
+  r.users.forEach((u) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${esc(u.crm)}</td><td>${esc(u.name)}</td><td>${esc(u.email || "—")}</td><td>${esc(u.status)}</td><td><button class="ghost" data-reset>Redefinir senha</button></td>`;
+    confirmTwice(tr.querySelector("[data-reset]"), "Confirmar redefinição", async () => {
+      const res = await api("adminResetUser", { crm: u.crm });
+      alert(`Senha provisória de ${u.name}: ${res.provisional}\n\nO médico entra com o CRM e essa senha e cria o e-mail e a nova senha.`);
+      loadUsers();
+    });
+    tbody.append(tr);
+  });
+}
+$("#refresh-users").addEventListener("click", loadUsers);
 
 // ---------- Início ----------
 if (session?.token) {
