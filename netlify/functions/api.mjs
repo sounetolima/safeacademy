@@ -765,9 +765,11 @@ export default async (req) => {
       const ids = [];
       let bad = null;
       String(r.turmas || "").split("|").map((x) => x.trim()).filter(Boolean).forEach((entry) => {
-        const [courseName, className] = entry.split(">").map((x) => x.trim());
-        const course = t.courses.find((c) => norm(c.name) === norm(courseName));
-        const cls = course && t.classes.find((c) => course.turmaIds.includes(c.id) && norm(c.name) === norm(className));
+        // Aceita "Turma" ou "Curso > Turma" (com curso, a turma precisa estar vinculada a ele)
+        const parts = entry.split(">").map((x) => x.trim());
+        const className = parts[parts.length - 1];
+        const course = parts.length > 1 ? t.courses.find((c) => norm(c.name) === norm(parts[0])) : null;
+        const cls = t.classes.find((c) => norm(c.name) === norm(className) && (!parts.length || parts.length === 1 || (course && course.turmaIds.includes(c.id))));
         if (!cls) bad = bad || `turma não encontrada: ${entry}`;
         else ids.push(cls.id);
       });
