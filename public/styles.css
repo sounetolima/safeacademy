@@ -126,3 +126,7 @@ select { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px
 #form-answers .question:focus-within { border-left-color: var(--accent); }
 #form-answers .question legend { font-size: 1rem; }
 #form-answers .question label.opt { padding: 6px 4px; cursor: pointer; }
+
+.members-list { max-height: 360px; overflow: auto; border: 1px solid var(--border, #e5e7eb); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+.members-list .opt { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.members-list .opt input { width: auto; flex: 0 0 auto; }

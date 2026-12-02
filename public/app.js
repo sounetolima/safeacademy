@@ -444,28 +444,6 @@ async function loadAdminCatalog() {
   renderAdminModules();
 }
 
-// Turmas que podem ver o módulo (sem marcação = todos)
-function openModuleTurmaPicker(m, card) {
-  const existing = card.querySelector("[data-picker]");
-  if (existing) { existing.remove(); return; }
-  const picker = document.createElement("div");
-  picker.dataset.picker = "1";
-  picker.className = "card";
-  const boxes = turmasData.courses.map((c) => {
-    const list = turmasData.classes.filter((x) => x.courseId === c.id);
-    return `<div><strong>${esc(c.name)}</strong><br>` +
-      (list.length ? list.map((x) => `<label class="opt"><input type="checkbox" value="${x.id}" ${(m.turmaIds || []).includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("") : "<span class='muted'>sem turmas</span>") +
-      `</div>`;
-  }).join("") || "<span class='muted'>Crie cursos e turmas na aba Médicos.</span>";
-  picker.innerHTML = `<p class="muted small">Marque as turmas que veem este módulo. Sem marcação, todos veem.</p>${boxes}
-    <div class="row-inline end"><button type="button" data-save-mod-turmas>Salvar</button></div>`;
-  picker.querySelector("[data-save-mod-turmas]").onclick = async () => {
-    const turmaIds = Array.from(picker.querySelectorAll("input[type=checkbox]:checked")).map((i) => i.value);
-    try { const r = await api("adminSetModuleTurmas", { id: m.id, turmaIds }); catalog = r.catalog; renderAdminModules(); }
-    catch (err) { alert(err.message); }
-  };
-  card.append(picker);
-}
 
 function activateTab(id) {
   $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== id));
@@ -523,7 +501,10 @@ function renderAdminModules() {
     card.innerHTML = `
       <h2>${esc(m.title)}</h2>
       <p>${esc(m.description)}</p>
-      <div class="meta">${m.lessons.length} aula(s) · Acesso: ${m.turmaIds?.length ? m.turmaIds.map((id) => esc((turmasData.classes.find((c) => c.id === id) || {}).name || "?")).join(", ") : "todas as turmas"}</div>
+      <div class="meta">${m.lessons.length} aula(s) · Curso: <select data-course-sel>
+        <option value="">— sem curso (visível a todos)</option>
+        ${turmasData.courses.map((c) => `<option value="${c.id}" ${m.courseId === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
+      </select> ${m.courseId ? `· turmas: ${turmasData.classes.filter((c) => c.courseId === m.courseId).map((c) => esc(c.name)).join(", ") || "nenhuma ainda"}` : ""}</div>
       <ul class="lesson-admin">
         ${m.lessons.map((l, i) => `<li>
           <span>${i + 1}. ${esc(l.title)}</span>
@@ -537,11 +518,15 @@ function renderAdminModules() {
       <div class="actions">
         <button data-add>+ Aula</button>
         <button class="ghost" data-edit-mod>Editar módulo</button>
-        <button class="ghost" data-mod-turmas>Turmas com acesso</button>
         <button class="danger" data-del-mod>Excluir módulo</button>
       </div>`;
     card.querySelector("[data-add]").onclick = () => openLessonEditor(m.id, null);
-    card.querySelector("[data-mod-turmas]").onclick = () => openModuleTurmaPicker(m, card);
+    card.querySelector("[data-course-sel]").onchange = async (e) => {
+      try {
+        const r = await api("adminSaveModule", { id: m.id, title: m.title, description: m.description, courseId: e.target.value });
+        catalog = r.catalog; renderAdminModules();
+      } catch (err) { alert(err.message); renderAdminModules(); }
+    };
     card.querySelector("[data-edit-mod]").onclick = async () => {
       const title = prompt("Título do módulo:", m.title);
       if (title === null) return;
@@ -572,7 +557,7 @@ $("#form-module").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   try {
-    const r = await api("adminSaveModule", { title: f.get("title"), description: f.get("description") });
+    const r = await api("adminSaveModule", { title: f.get("title"), description: f.get("description"), courseId: f.get("courseId") });
     catalog = r.catalog;
     e.target.reset();
     $("#module-msg").textContent = "";
@@ -969,6 +954,8 @@ function openTurmaPicker(u, tr) {
 function renderTurmas() {
   const sel = $("#turma-course");
   sel.innerHTML = turmasData.courses.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("") || `<option value="">Crie um curso primeiro</option>`;
+  const modSel = $("#module-course");
+  if (modSel) modSel.innerHTML = turmasData.courses.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("") || `<option value="">Crie um curso primeiro</option>`;
   const box = $("#turma-list");
   box.innerHTML = turmasData.courses.map((c) => {
     const list = turmasData.classes.filter((x) => x.courseId === c.id);
@@ -976,6 +963,7 @@ function renderTurmas() {
       <button class="ghost" data-edit-course="${c.id}">editar</button>
       <button class="danger" data-del-course="${c.id}">excluir curso</button><br>
       ${list.map((x) => `<span class="step">${esc(x.name)}
+        <button class="ghost" data-members="${x.id}" title="Escolher médicos">médicos</button>
         <button class="ghost" data-del-turma="${x.id}" title="Excluir turma">×</button></span>`).join(" ") || "<span class='muted'>sem turmas</span>"}
     </div>`;
   }).join("") || `<p class="muted">Nenhum curso cadastrado.</p>`;
@@ -990,10 +978,41 @@ function renderTurmas() {
     const r = await api("adminDeleteCourse", { id: b.dataset.delCourse });
     turmasData = r.turmas; loadUsers();
   }));
+  box.querySelectorAll("[data-members]").forEach((b) => b.onclick = () => openTurmaMembers(b.dataset.members));
   box.querySelectorAll("[data-del-turma]").forEach((b) => confirmTwice(b, "Confirmar?", async () => {
     const r = await api("adminDeleteTurma", { id: b.dataset.delTurma });
     turmasData = r.turmas; loadUsers();
   }));
+}
+
+// Seleção em lote: marca os médicos que entram na turma (desmarcados saem)
+function openTurmaMembers(turmaId) {
+  const turma = turmasData.classes.find((c) => c.id === turmaId);
+  const course = turma && turmasData.courses.find((c) => c.id === turma.courseId);
+  const box = $("#turma-members");
+  if (!turma) { box.innerHTML = ""; return; }
+  const members = new Set(usersData.filter((u) => u.turmaIds.includes(turmaId)).map((u) => u.crm));
+  const rows = usersData.map((u) => `<label class="opt"><input type="checkbox" value="${esc(u.crm)}" ${members.has(u.crm) ? "checked" : ""}> ${esc(u.name)} <span class="muted">CRM ${esc(u.crm)}</span></label>`).join("")
+    || "<span class='muted'>Nenhum médico cadastrado.</span>";
+  box.innerHTML = `<div class="card">
+    <h2>${esc(course ? course.name : "")} › ${esc(turma.name)}</h2>
+    <p class="muted small">Marque os médicos desta turma. Desmarcados saem da turma.</p>
+    <div class="row-inline"><button type="button" class="ghost" data-all>Selecionar todos</button> <button type="button" class="ghost" data-none>Limpar</button></div>
+    <div class="members-list">${rows}</div>
+    <div class="row-inline end"><button type="button" data-save-members>Salvar turma</button> <button type="button" class="ghost" data-close-members>Fechar</button></div>
+  </div>`;
+  box.querySelector("[data-all]").onclick = () => box.querySelectorAll(".members-list input").forEach((i) => i.checked = true);
+  box.querySelector("[data-none]").onclick = () => box.querySelectorAll(".members-list input").forEach((i) => i.checked = false);
+  box.querySelector("[data-close-members]").onclick = () => { box.innerHTML = ""; };
+  box.querySelector("[data-save-members]").onclick = async () => {
+    const crms = Array.from(box.querySelectorAll(".members-list input:checked")).map((i) => i.value);
+    try {
+      const r = await api("adminSetTurmaMembers", { id: turmaId, crms });
+      await loadUsers();
+      openTurmaMembers(turmaId);
+      alert(`Turma salva: ${r.count} médico(s).`);
+    } catch (err) { alert(err.message); }
+  };
 }
 
 $("#form-course").addEventListener("submit", async (e) => {

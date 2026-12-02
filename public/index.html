@@ -89,6 +89,7 @@
       <div class="card">
         <h2>Novo módulo</h2>
         <form id="form-module" class="inline-form">
+          <select name="courseId" id="module-course" required></select>
           <input name="title" placeholder="Título do módulo" required>
           <input name="description" placeholder="Descrição curta (opcional)">
           <button type="submit">Criar módulo</button>
@@ -160,7 +161,7 @@
       </div>
       <div class="card">
         <h2>Cursos e turmas</h2>
-        <p class="muted small">Cada turma pertence a um curso. Um médico pode estar em mais de uma turma.</p>
+        <p class="muted small">Cada turma pertence a um curso e é a sala dos médicos. Um médico pode estar em mais de uma turma. Os módulos do curso aparecem para as turmas dele.</p>
         <form id="form-course" class="inline-form">
           <input name="name" placeholder="Nome do curso" required>
           <button type="submit">+ Curso</button>
@@ -172,6 +173,7 @@
         </form>
         <p class="error" id="turma-msg"></p>
         <div id="turma-list"></div>
+        <div id="turma-members"></div>
       </div>
       <div class="card">
         <h2>Importar e exportar médicos</h2>

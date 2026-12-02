@@ -73,8 +73,17 @@ const removeTurmasFromUsers = async (s, ids) => {
 };
 // Controle por turma: médico sem turmaIds (cadastro anterior) vê tudo;
 // módulo sem turmas liberadas é aberto a todos
-const canSeeModule = (u, m) =>
-  !u || !u.turmaIds || !(m.turmaIds?.length) || m.turmaIds.some((id) => u.turmaIds.includes(id));
+// Módulo de um curso: visível para quem está em alguma turma desse curso (a turma é a "sala")
+// Módulo sem curso: regra antiga (turmaIds do módulo, ou aberto a todos)
+const canSeeModule = (u, m, t) => {
+  if (!u || !u.turmaIds) return true;
+  if (m.courseId) {
+    const ids = t.classes.filter((c) => c.courseId === m.courseId).map((c) => c.id);
+    return u.turmaIds.some((id) => ids.includes(id));
+  }
+  if (!(m.turmaIds?.length)) return true;
+  return m.turmaIds.some((id) => u.turmaIds.includes(id));
+};
 
 const studentLesson = async (s, auth, lessonId) => {
   const c = await getCatalog(s);
@@ -82,7 +91,7 @@ const studentLesson = async (s, auth, lessonId) => {
   if (!lesson || auth.role !== "user") return lesson;
   const u = await s.get(`users/${auth.sub}`, { type: "json" });
   const mod = c.modules.find((m) => m.lessons.some((l) => l.id === lessonId));
-  return mod && canSeeModule(u, mod) ? lesson : null;
+  return mod && canSeeModule(u, mod, await getTurmas(s)) ? lesson : null;
 };
 
 const turmaLabel = (t, id) => {
@@ -317,7 +326,8 @@ export default async (req) => {
   if (action === "catalog") {
     const c = await getCatalog(s);
     const u = auth.role === "user" ? await s.get(`users/${auth.sub}`, { type: "json" }) : null;
-    return json({ catalog: studentCatalog({ modules: c.modules.filter((m) => canSeeModule(u, m)) }) });
+    const t = await getTurmas(s);
+    return json({ catalog: studentCatalog({ modules: c.modules.filter((m) => canSeeModule(u, m, t)) }) });
   }
 
   if (action === "progress") {
@@ -423,13 +433,20 @@ export default async (req) => {
     const catalog = await getCatalog(s);
     const title = String(data.title || "").trim();
     if (!title) return json({ error: "Informe o título do módulo." }, 400);
+    const t = await getTurmas(s);
+    const courseId = data.courseId ? String(data.courseId) : null;
+    if (courseId && !t.courses.some((c) => c.id === courseId)) return json({ error: "Curso não encontrado." }, 400);
     if (data.id) {
       const m = catalog.modules.find((x) => x.id === data.id);
       if (!m) return json({ error: "Módulo não encontrado" }, 404);
       m.title = title;
       m.description = String(data.description || "").trim();
+      if ("courseId" in data) {
+        m.courseId = courseId;
+        m.turmaIds = [];
+      }
     } else {
-      catalog.modules.push({ id: crypto.randomUUID(), title, description: String(data.description || "").trim(), lessons: [] });
+      catalog.modules.push({ id: crypto.randomUUID(), title, description: String(data.description || "").trim(), courseId, lessons: [] });
     }
     await saveCatalog(s, catalog);
     return json({ catalog });
@@ -627,6 +644,9 @@ export default async (req) => {
   }
 
   if (action === "adminDeleteCourse") {
+    const catalog = await getCatalog(s);
+    if (catalog.modules.some((m) => m.courseId === data.id))
+      return json({ error: "Este curso tem módulos. Troque o curso dos módulos ou exclua-os antes." }, 400);
     const t = await getTurmas(s);
     const classIds = t.classes.filter((c) => c.courseId === data.id).map((c) => c.id);
     t.courses = t.courses.filter((c) => c.id !== data.id);
@@ -661,6 +681,27 @@ export default async (req) => {
     await removeTurmasFromUsers(s, [data.id]);
     await saveTurmas(s, t);
     return json({ turmas: t });
+  }
+
+  // Define os médicos de uma turma (seleção em lote; quem não estiver marcado sai da turma)
+  if (action === "adminSetTurmaMembers") {
+    const t = await getTurmas(s);
+    const turma = t.classes.find((c) => c.id === data.id);
+    if (!turma) return json({ error: "Turma não encontrada" }, 404);
+    const chosen = new Set((data.crms || []).map(normalizeCrm).filter(Boolean));
+    const { blobs } = await s.list({ prefix: "users/" });
+    let count = 0;
+    for (const b of blobs) {
+      const crm = b.key.split("/")[1];
+      const u = await s.get(b.key, { type: "json" });
+      const has = (u.turmaIds || []).includes(turma.id);
+      const want = chosen.has(crm);
+      if (has === want) { if (want) count++; continue; }
+      const turmaIds = want ? [...(u.turmaIds || []), turma.id] : (u.turmaIds || []).filter((x) => x !== turma.id);
+      await s.setJSON(b.key, { ...u, turmaIds });
+      if (want) count++;
+    }
+    return json({ ok: true, count });
   }
 
   if (action === "adminSetUserTurmas") {
