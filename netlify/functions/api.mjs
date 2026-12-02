@@ -92,11 +92,20 @@ const turmaLabel = (t, id) => {
   return `${course ? course.name : "?"} > ${c.name}`;
 };
 
-// Aula concluída: assistida + formulário (se houver) + pós-teste aprovado (se houver)
+// Papel do formulário do Google: "formulario" (depois do vídeo, sem nota), "pre" (antes do vídeo) ou "pos" (depois, com nota 90%)
+const isGoogleForm = (l) => l.form?.mode === "google";
+const preRequired = (l) => !!l.preQuiz || (isGoogleForm(l) && l.form.role === "pre");
+const preDone = (p, l) =>
+  (!l.preQuiz || !!p.pre[l.id]) && (!(isGoogleForm(l) && l.form.role === "pre") || !!p.forms[l.id]);
+const postRequired = (l) => !!l.quiz || (isGoogleForm(l) && l.form.role === "pos");
+const postDone = (p, l) => !!p.post[l.id]?.passed;
+
+// Aula concluída: pré (se houver), assistida, formulário (se houver), pós (se houver)
 const lessonDone = (p, l) =>
+  preDone(p, l) &&
   !!p.watched[l.id] &&
   (!l.form || !!p.forms[l.id]) &&
-  (!l.quiz || !!p.post[l.id]?.passed);
+  (!postRequired(l) || postDone(p, l));
 
 // Versão para o aluno: sem gabarito
 const studentCatalog = (c) => ({
@@ -112,7 +121,7 @@ const studentCatalog = (c) => ({
       minWatchMinutes: l.minWatchMinutes || 0,
       form: l.form
         ? l.form.mode === "google"
-          ? { mode: "google", url: l.form.url }
+          ? { mode: "google", url: l.form.url, role: l.form.role || "formulario" }
           : { mode: "internal", questions: l.form.questions.map((q) => ({ q: q.q, type: q.type, options: q.options })) }
         : null,
       preQuiz: l.preQuiz ? l.preQuiz.map((q) => ({ q: q.q, options: q.options })) : null,
@@ -144,7 +153,8 @@ const cleanForm = (f) => {
     const url = String(f.url || "").trim();
     if (!/^https:\/\/(docs\.google\.com\/forms\/|forms\.gle\/)/.test(url))
       throw new Error("O link precisa ser de um Google Forms (docs.google.com/forms/... ou forms.gle/...).");
-    return { mode: "google", url };
+    const role = ["pre", "pos"].includes(f.role) ? f.role : "formulario";
+    return { mode: "google", url, role };
   }
   const quiz = !!f.quiz; // "Fazer como teste com nota", igual ao Google Forms
   const questions = (f.questions || []).map((q) => {
@@ -205,13 +215,17 @@ const formItems = (l, rec, grades = {}) =>
 const cleanLesson = (d, existing) => {
   const title = String(d.title || "").trim();
   if (!title) throw new Error("Informe o título da aula.");
+  // Cada posição (antes e depois do vídeo) aceita um único teste: Google Forms ou do site
+  const form = cleanForm(d.form);
+  if (form?.mode === "google" && form.role === "pre" && d.hasPreTest) throw new Error("Antes do vídeo já há o formulário do Google como pré-teste. Desmarque o pré-teste do site.");
+  if (form?.mode === "google" && form.role === "pos" && d.hasPostTest) throw new Error("Depois do vídeo já há o formulário do Google como pós-teste. Desmarque o pós-teste do site.");
   return {
     id: existing?.id || crypto.randomUUID(),
     title,
     minutes: Number(d.minutes) || 0,
     videoUrl: String(d.videoUrl || "").trim(),
     minWatchMinutes: Math.max(0, Math.round(Number(d.minWatchMinutes) || 0)),
-    form: cleanForm(d.form),
+    form,
     preQuiz: d.hasPreTest ? cleanQuestions(d.preQuiz, "Pré-teste") : null,
     quiz: d.hasPostTest ? cleanQuestions(d.quiz, "Pós-teste") : null,
   };
@@ -319,7 +333,8 @@ export default async (req) => {
     if (!lesson) return json({ error: "Aula não encontrada" }, 404);
     const key = `progress/${auth.sub}`;
     const p = (await s.get(key, { type: "json" })) || emptyProgress();
-    const add =Math.min(Math.max(Number(data.seconds) || 0, 0), MAX_HEARTBEAT_SECONDS);
+    if (!preDone(p, lesson)) return json({ error: "Faça o pré-teste antes de assistir à aula." }, 400);
+    const add = Math.min(Math.max(Number(data.seconds) || 0, 0), MAX_HEARTBEAT_SECONDS);
     p.time[lesson.id] = (p.time[lesson.id] || 0) + add;
     await s.setJSON(key, p);
     return json({ progress: p });
@@ -334,6 +349,7 @@ export default async (req) => {
 
     // Etapa 1 — concluir a aula só depois do tempo mínimo (trava no servidor)
     if (action === "markWatched") {
+      if (!preDone(p, lesson)) return json({ error: "Faça o pré-teste antes de liberar a aula." }, 400);
       const required = (lesson.minWatchMinutes || 0) * 60;
       const spent = p.time[lesson.id] || 0;
       if (spent < required) {
@@ -345,7 +361,9 @@ export default async (req) => {
       return json({ progress: p });
     }
 
-    if (!p.watched[lesson.id]) return json({ error: "Conclua a aula antes deste passo." }, 400);
+    // Pré-teste (site ou Google Forms) é feito antes do vídeo; os demais passos vêm depois
+    const beforeVideo = (action === "markFormDone" && lesson.form?.role === "pre") || (action === "submitQuiz" && data.phase === "pre");
+    if (!p.watched[lesson.id] && !beforeVideo) return json({ error: "Conclua a aula antes deste passo." }, 400);
 
     // Etapa 2 — formulário criado no site
     if (action === "submitForm") {
@@ -479,6 +497,29 @@ export default async (req) => {
     return json({ ok: true });
   }
 
+  // Nota do formulário do Google (pré ou pós): o admin lança a porcentagem que o médico tirou
+  if (action === "adminSetExternalScore") {
+    const crm = normalizeCrm(data.crm);
+    const lesson = findLesson(await getCatalog(s), data.lessonId);
+    if (!lesson || !isGoogleForm(lesson) || !["pre", "pos"].includes(lesson.form.role))
+      return json({ error: "Esta aula não tem formulário do Google como teste." }, 400);
+    const score = Number(data.score);
+    if (!(score >= 0 && score <= 100)) return json({ error: "Informe uma nota de 0 a 100." }, 400);
+    const key = `progress/${crm}`;
+    const p = (await s.get(key, { type: "json" })) || emptyProgress();
+    if (!p.forms[lesson.id]) return json({ error: "Este médico ainda não marcou o formulário como preenchido." }, 400);
+    const ratio = score / 100;
+    const phase = lesson.form.role === "pre" ? "pre" : "post";
+    const record = p[phase][lesson.id] || { attempts: 0, bestScore: 0, passed: false, history: [] };
+    record.attempts += 1;
+    record.bestScore = Math.max(record.bestScore, ratio);
+    record.history.push({ at: new Date().toISOString(), score: ratio, external: true });
+    if (phase === "post") record.passed = ratio >= PASS_SCORE;
+    p[phase][lesson.id] = record;
+    await s.setJSON(key, p);
+    return json({ ok: true });
+  }
+
   if (action === "adminReport" || action === "adminResponses") {
     const lessons = allLessons(await getCatalog(s));
     const { blobs } = await s.list({ prefix: "users/" });
@@ -501,6 +542,7 @@ export default async (req) => {
           watchedMinutes: Math.round(((p.time[l.id] || 0) / 60) * 10) / 10,
           requiredMinutes: l.minWatchMinutes || 0,
           form: l.form ? (p.forms[l.id] ? "respondido" : "pendente") : "—",
+          formRole: isGoogleForm(l) ? l.form.role || "formulario" : null,
           formScore: formScoreOf(l, p.forms[l.id], p.grades?.[l.id]),
           pre: p.pre[l.id]?.bestScore ?? null,
           postPassed: !!p.post[l.id]?.passed,

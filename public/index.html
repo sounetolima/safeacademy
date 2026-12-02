@@ -232,6 +232,14 @@
         </div>
         <div id="form-google" class="hidden">
           <label>Link do Google Forms<input name="formUrl" placeholder="https://docs.google.com/forms/d/.../viewform"></label>
+          <label>Este formulário é
+            <select name="formRole">
+              <option value="formulario">Formulário depois do vídeo (sem nota)</option>
+              <option value="pre">Pré-teste, antes do vídeo (com nota)</option>
+              <option value="pos">Pós-teste, depois do vídeo (com nota, aprova com 90%)</option>
+            </select>
+          </label>
+          <p class="muted small">Para formulários com nota, você lança a porcentagem que o médico tirou na aba Acompanhamento. Cada posição (antes e depois do vídeo) aceita um teste só: do Google ou do site.</p>
         </div>
         <div id="form-internal" class="hidden">
           <label class="toggle"><input type="checkbox" id="form-is-quiz"> <strong>Fazer como teste com nota</strong></label>
@@ -244,7 +252,7 @@
         <div class="two-cols">
           <div class="col">
             <label class="toggle"><input type="checkbox" id="has-pretest"> <strong>Criar pré-teste</strong></label>
-            <p class="muted small">Opcional. Mede o conhecimento antes da aula.</p>
+            <p class="muted small" id="pre-slot-note">Opcional. Mede o conhecimento antes da aula.</p>
             <div id="pre-box" class="hidden">
               <div id="pre-questions"></div>
               <button type="button" class="ghost" data-add-q="pre">+ Adicionar pergunta</button>
@@ -252,7 +260,7 @@
           </div>
           <div class="col">
             <label class="toggle"><input type="checkbox" id="has-posttest"> <strong>Criar pós-teste</strong></label>
-            <p class="muted small">Opcional. Aprovação com 90% ou mais, até 3 tentativas.</p>
+            <p class="muted small" id="post-slot-note">Opcional. Aprovação com 90% ou mais, até 3 tentativas.</p>
             <div id="post-box" class="hidden">
               <div id="post-questions"></div>
               <button type="button" class="ghost" data-add-q="post">+ Adicionar pergunta</button>

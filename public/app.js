@@ -156,8 +156,13 @@ async function loadStudent() {
   progress = p.progress;
 }
 
+// Mesmas regras do servidor: pré (site ou Google) antes do vídeo; pós (site ou Google) depois
+const isGoogleForm = (l) => l.form?.mode === "google";
+const preDoneC = (l) =>
+  (!l.preQuiz || !!progress.pre[l.id]) && (!(isGoogleForm(l) && l.form.role === "pre") || !!progress.forms[l.id]);
+const postRequiredC = (l) => !!l.quiz || (isGoogleForm(l) && l.form.role === "pos");
 const lessonDone = (l) =>
-  !!progress.watched[l.id] && (!l.form || !!progress.forms[l.id]) && (!l.quiz || !!progress.post[l.id]?.passed);
+  preDoneC(l) && !!progress.watched[l.id] && (!l.form || !!progress.forms[l.id]) && (!postRequiredC(l) || !!progress.post[l.id]?.passed);
 
 const moduleStats = (m) => {
   const done = m.lessons.filter(lessonDone).length;
@@ -228,8 +233,9 @@ function toggleLesson(card, l, openBtn) {
   body.classList.remove("hidden");
   openBtn.dataset.open = "1";
   openBtn.textContent = "Fechar aula";
-  if (!body.dataset.ready) { body.dataset.ready = "1"; body.innerHTML = videoHtml(l.videoUrl); }
-  if (!progress.watched[l.id]) startHeartbeat(card, l);
+  // O vídeo só aparece depois do pré-teste (quando houver)
+  body.innerHTML = preDoneC(l) ? videoHtml(l.videoUrl) : `<p class="muted">Faça o pré-teste antes de assistir a esta aula.</p>`;
+  if (preDoneC(l) && !progress.watched[l.id]) startHeartbeat(card, l);
 }
 
 // Etapas da aula e trava: cada passo só libera depois do anterior
@@ -241,11 +247,18 @@ function renderLessonSteps(card, l) {
   const post = progress.post[l.id];
   const formDone = !!progress.forms[l.id];
   const passed = !!post?.passed;
+  const role = isGoogleForm(l) ? (l.form.role || "formulario") : null;
+  const preOk = preDoneC(l);
+  const pct = (r) => Math.round(r.bestScore * 100) + "%";
 
+  // Ordem da aula: pré-teste -> vídeo -> formulário/pós
   const steps = [];
-  if (l.preQuiz) steps.push(`<span class="step ${pre ? "ok" : ""}">Pré-teste ${pre ? Math.round(pre.bestScore * 100) + "%" : "pendente"}</span>`);
+  if (l.preQuiz) steps.push(`<span class="step ${pre ? "ok" : ""}">Pré-teste ${pre ? pct(pre) : "pendente"}</span>`);
+  if (role === "pre") steps.push(`<span class="step ${formDone ? "ok" : ""}">Pré-teste (formulário) ${formDone ? (pre ? pct(pre) : "enviado") : "pendente"}</span>`);
   steps.push(`<span class="step ${watched ? "ok" : ""}">Aula ${watched ? "assistida" : `${Math.min(Math.floor(spent / 60), l.minWatchMinutes || 0)}/${l.minWatchMinutes || 0} min`}</span>`);
-  if (l.form) steps.push(`<span class="step ${formDone ? "ok" : ""}">Formulário ${formDone ? "enviado" : "pendente"}</span>`);
+  if (role === "formulario") steps.push(`<span class="step ${formDone ? "ok" : ""}">Formulário ${formDone ? "enviado" : "pendente"}</span>`);
+  if (l.form?.mode === "internal") steps.push(`<span class="step ${formDone ? "ok" : ""}">Formulário ${formDone ? "enviado" : "pendente"}</span>`);
+  if (role === "pos") steps.push(`<span class="step ${passed ? "ok" : ""}">Pós-teste (formulário) ${passed ? "aprovado" : formDone ? "aguardando correção" : "pendente"}</span>`);
   if (l.quiz) steps.push(`<span class="step ${passed ? "ok" : ""}">Pós-teste ${passed ? "aprovado" : post ? `${post.attempts}/3 tentativas` : "pendente"}</span>`);
   card.querySelector("[data-steps]").innerHTML = steps.join("");
   card.querySelector(".badge").className = "badge " + (lessonDone(l) ? "done" : "");
@@ -256,37 +269,48 @@ function renderLessonSteps(card, l) {
   const openBtn = addBtn(actions, card.querySelector("[data-body]").classList.contains("hidden") ? "Abrir aula" : "Fechar aula", "ghost", () => toggleLesson(card, l, openBtn));
   openBtn.dataset.open = "1";
 
+  // Pré-teste do site: antes do vídeo
   if (l.preQuiz && !pre) addBtn(actions, "Fazer pré-teste", "ghost", () => openQuiz(l, "pre"));
+  // Formulário do Google como pré-teste: também antes do vídeo
+  if (role === "pre" && !formDone) addGoogleFormActions(actions, l);
 
   if (!watched) {
-    const remaining = Math.max(0, required - spent);
-    const b = addBtn(actions, remaining ? `Aguardando ${Math.ceil(remaining / 60)} min de aula` : "Marcar aula como assistida", "", async () => {
-      try {
-        const r = await api("markWatched", { lessonId: l.id });
-        progress = r.progress;
-        stopHeartbeat();
-        openModule(current.moduleId); renderModules();
-      } catch (err) { alert(err.message); }
-    });
-    b.disabled = remaining > 0;
-  }
-
-  if (watched && l.form && !formDone) {
-    if (l.form.mode === "internal") addBtn(actions, "Preencher formulário", "", () => openForm(l));
-    else {
-      const a = document.createElement("a");
-      a.href = l.form.url; a.target = "_blank"; a.rel = "noopener";
-      a.className = "button-link"; a.textContent = "Abrir formulário";
-      actions.append(a);
-      addBtn(actions, "Já preenchi o formulário", "", async () => {
-        const r = await api("markFormDone", { lessonId: l.id });
-        progress = r.progress; openModule(current.moduleId); renderModules();
+    if (!preOk) {
+      const b = addBtn(actions, "Faça o pré-teste primeiro", "", () => {});
+      b.disabled = true;
+    } else {
+      const remaining = Math.max(0, required - spent);
+      const b = addBtn(actions, remaining ? `Aguardando ${Math.ceil(remaining / 60)} min de aula` : "Marcar aula como assistida", "", async () => {
+        try {
+          const r = await api("markWatched", { lessonId: l.id });
+          progress = r.progress;
+          stopHeartbeat();
+          openModule(current.moduleId); renderModules();
+        } catch (err) { alert(err.message); }
       });
+      b.disabled = remaining > 0;
     }
   }
 
+  // Formulário depois do vídeo (formulário comum ou pós-teste do Google)
+  if (watched && (role === "formulario" || role === "pos") && !formDone) addGoogleFormActions(actions, l);
+  if (watched && l.form?.mode === "internal" && !formDone) addBtn(actions, "Preencher formulário", "", () => openForm(l));
+
   if (l.quiz && watched && (formDone || !l.form) && !passed && (!post || post.attempts < 3))
     addBtn(actions, post ? "Refazer pós-teste" : "Fazer pós-teste", "", () => openQuiz(l, "post"));
+}
+
+function addGoogleFormActions(actions, l) {
+  const a = document.createElement("a");
+  a.href = l.form.url; a.target = "_blank"; a.rel = "noopener";
+  a.className = "button-link"; a.textContent = "Abrir formulário";
+  actions.append(a);
+  addBtn(actions, "Já preenchi o formulário", "", async () => {
+    try {
+      const r = await api("markFormDone", { lessonId: l.id });
+      progress = r.progress; openModule(current.moduleId); renderModules();
+    } catch (err) { alert(err.message); }
+  });
 }
 
 // Heartbeat: a cada 15 s, com a aba visível e a aula aberta, soma tempo no servidor
@@ -658,8 +682,28 @@ function syncFormMode() {
   const mode = $("#form-lesson").formMode.value;
   $("#form-google").classList.toggle("hidden", mode !== "google");
   $("#form-internal").classList.toggle("hidden", mode !== "internal");
+  applyTestSlots();
 }
 $("#form-lesson").formMode.addEventListener("change", syncFormMode);
+$("#form-lesson").formRole.addEventListener("change", applyTestSlots);
+
+// Cada posição (antes e depois do vídeo) aceita um teste só: do Google Forms ou do site
+function applyTestSlots() {
+  const f = $("#form-lesson");
+  const google = f.formMode.value === "google";
+  const role = google ? f.formRole.value : null;
+  const preTaken = role === "pre";
+  const postTaken = role === "pos";
+  const pre = $("#has-pretest"), post = $("#has-posttest");
+  if (preTaken) pre.checked = false;
+  if (postTaken) post.checked = false;
+  pre.disabled = preTaken;
+  post.disabled = postTaken;
+  $("#pre-box").classList.toggle("hidden", preTaken || !pre.checked);
+  $("#post-box").classList.toggle("hidden", postTaken || !post.checked);
+  $("#pre-slot-note").textContent = preTaken ? "Ocupado pelo formulário do Google Forms (pré-teste)." : "Opcional. Mede o conhecimento antes da aula.";
+  $("#post-slot-note").textContent = postTaken ? "Ocupado pelo formulário do Google Forms (pós-teste)." : "Opcional. Aprovação com 90% ou mais, até 3 tentativas.";
+}
 
 function openLessonEditor(moduleId, lesson) {
   const form = $("#form-lesson");
@@ -672,6 +716,7 @@ function openLessonEditor(moduleId, lesson) {
   form.minWatchMinutes.value = lesson?.minWatchMinutes ?? 0;
   form.formMode.value = lesson?.form?.mode || "none";
   form.formUrl.value = lesson?.form?.mode === "google" ? lesson.form.url : "";
+  form.formRole.value = lesson?.form?.role || "formulario";
   syncFormMode();
   const fq = $("#form-questions");
   fq.innerHTML = "";
@@ -718,7 +763,7 @@ $("#form-lesson").addEventListener("submit", async (e) => {
   const hasPreTest = $("#has-pretest").checked;
   const hasPostTest = $("#has-posttest").checked;
   let formPayload = { mode: "none" };
-  if (mode === "google") formPayload = { mode: "google", url: f.formUrl.value.trim() };
+  if (mode === "google") formPayload = { mode: "google", url: f.formUrl.value.trim(), role: f.formRole.value };
   if (mode === "internal") formPayload = { mode: "internal", quiz: $("#form-is-quiz").checked, questions: readFormQuestions() };
   try {
     const r = await api("adminSaveLesson", {
@@ -758,10 +803,21 @@ async function loadReport() {
         ${l.watched ? "aula concluída" : "aula pendente"}${l.watchedAt ? " em " + new Date(l.watchedAt).toLocaleString("pt-BR") : ""}<br>
         Formulário: ${esc(l.form)}${l.formScore ? ` · Nota: ${l.formScore.score}/${l.formScore.max}${l.formScore.pending ? ` (${l.formScore.pending} livre(s) sem nota)` : ""}` : ""} · Pré: ${l.pre !== null ? Math.round(l.pre * 100) + "%" : "—"} ·
         Pós: ${l.postPassed ? "aprovado" : l.postAttempts ? `reprovado (${l.postAttempts})` : "—"}
+        ${(l.formRole === "pre" || l.formRole === "pos") && l.form === "respondido"
+          ? ` <button class="ghost" data-score="${esc(u.crm)}|${esc(l.lessonId)}">Lançar nota do formulário</button>` : ""}
       </div>`).join("") || "<span class='muted'>sem aulas</span>";
     tr.innerHTML = `<td>${esc(u.name)}<br><span class="muted">CRM ${esc(u.crm)}</span></td><td>${u.progressPct}%</td><td>${lessons}</td>`;
     tbody.append(tr);
   });
+  tbody.onclick = async (e) => {
+    const b = e.target.closest("[data-score]");
+    if (!b) return;
+    const [crm, lessonId] = b.dataset.score.split("|");
+    const v = prompt("Porcentagem que o médico tirou no formulário (0 a 100):");
+    if (v === null) return;
+    try { await api("adminSetExternalScore", { crm, lessonId, score: Number(v) }); loadReport(); }
+    catch (err) { alert(err.message); }
+  };
 }
 $("#refresh-report").addEventListener("click", loadReport);
 
