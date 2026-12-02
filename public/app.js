@@ -977,6 +977,7 @@ function renderTurmas() {
     catch (err) { alert(err.message); }
   });
   box.querySelectorAll("[data-course-turmas]").forEach((b) => b.onclick = () => openCourseTurmas(b.dataset.courseTurmas));
+  box.querySelectorAll("[data-members]").forEach((b) => b.onclick = () => openTurmaMembers(b.dataset.members));
   box.querySelectorAll("[data-del-course]").forEach((b) => confirmTwice(b, "Confirmar exclusão do curso", async () => {
     try { const r = await api("adminDeleteCourse", { id: b.dataset.delCourse }); turmasData = r.turmas; loadUsers(); }
     catch (err) { alert(err.message); }
