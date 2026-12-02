@@ -56,6 +56,28 @@ const findLesson = (c, id) => allLessons(c).find((l) => l.id === id);
 
 const emptyProgress = () => ({ watched: {}, time: {}, pre: {}, post: {}, forms: {} });
 
+// Cursos e turmas: cada turma pertence a um curso; o médico pode estar em várias turmas
+const EMPTY_TURMAS = { courses: [], classes: [] };
+const getTurmas = async (s) => (await s.get("turmas", { type: "json" })) || EMPTY_TURMAS;
+const saveTurmas = (s, t) => s.setJSON("turmas", t);
+const norm = (x) => String(x ?? "").trim().toLowerCase();
+// Ao apagar curso/turma, tira a turma dos médicos que a tinham
+const removeTurmasFromUsers = async (s, ids) => {
+  if (!ids.length) return;
+  const { blobs } = await s.list({ prefix: "users/" });
+  for (const b of blobs) {
+    const u = await s.get(b.key, { type: "json" });
+    if (u?.turmaIds?.some((id) => ids.includes(id)))
+      await s.setJSON(b.key, { ...u, turmaIds: u.turmaIds.filter((id) => !ids.includes(id)) });
+  }
+};
+const turmaLabel = (t, id) => {
+  const c = t.classes.find((x) => x.id === id);
+  if (!c) return null;
+  const course = t.courses.find((x) => x.id === c.courseId);
+  return `${course ? course.name : "?"} > ${c.name}`;
+};
+
 // Aula concluída: assistida + formulário (se houver) + pós-teste aprovado (se houver)
 const lessonDone = (p, l) =>
   !!p.watched[l.id] &&
@@ -463,8 +485,104 @@ export default async (req) => {
     const crm = normalizeCrm(data.crm);
     if (!crm || !String(data.name || "").trim()) return json({ error: "Informe CRM e nome." }, 400);
     if (await s.get(`users/${crm}`, { type: "json" })) return json({ error: "Este CRM já está cadastrado." }, 400);
-    await s.setJSON(`users/${crm}`, { name: String(data.name).trim(), email: "", password: null, mustChange: false });
+    await s.setJSON(`users/${crm}`, { name: String(data.name).trim(), email: "", password: null, mustChange: false, turmaIds: [] });
     return json({ ok: true, crm });
+  }
+
+  if (action === "adminTurmas") return json({ turmas: await getTurmas(s) });
+
+  if (action === "adminSaveCourse") {
+    const t = await getTurmas(s);
+    const name = String(data.name || "").trim();
+    if (!name) return json({ error: "Informe o nome do curso." }, 400);
+    if (t.courses.some((c) => norm(c.name) === norm(name) && c.id !== data.id)) return json({ error: "Já existe um curso com este nome." }, 400);
+    if (data.id) {
+      const c = t.courses.find((x) => x.id === data.id);
+      if (!c) return json({ error: "Curso não encontrado" }, 404);
+      c.name = name;
+    } else {
+      t.courses.push({ id: crypto.randomUUID(), name });
+    }
+    await saveTurmas(s, t);
+    return json({ turmas: t });
+  }
+
+  if (action === "adminDeleteCourse") {
+    const t = await getTurmas(s);
+    const classIds = t.classes.filter((c) => c.courseId === data.id).map((c) => c.id);
+    t.courses = t.courses.filter((c) => c.id !== data.id);
+    t.classes = t.classes.filter((c) => c.courseId !== data.id);
+    await removeTurmasFromUsers(s, classIds);
+    await saveTurmas(s, t);
+    return json({ turmas: t });
+  }
+
+  if (action === "adminSaveTurma") {
+    const t = await getTurmas(s);
+    const name = String(data.name || "").trim();
+    if (!name) return json({ error: "Informe o nome da turma." }, 400);
+    if (!t.courses.some((c) => c.id === data.courseId)) return json({ error: "Escolha um curso." }, 400);
+    if (t.classes.some((c) => c.courseId === data.courseId && norm(c.name) === norm(name) && c.id !== data.id))
+      return json({ error: "Já existe uma turma com este nome neste curso." }, 400);
+    if (data.id) {
+      const c = t.classes.find((x) => x.id === data.id);
+      if (!c) return json({ error: "Turma não encontrada" }, 404);
+      c.name = name;
+      c.courseId = data.courseId;
+    } else {
+      t.classes.push({ id: crypto.randomUUID(), name, courseId: data.courseId });
+    }
+    await saveTurmas(s, t);
+    return json({ turmas: t });
+  }
+
+  if (action === "adminDeleteTurma") {
+    const t = await getTurmas(s);
+    t.classes = t.classes.filter((c) => c.id !== data.id);
+    await removeTurmasFromUsers(s, [data.id]);
+    await saveTurmas(s, t);
+    return json({ turmas: t });
+  }
+
+  if (action === "adminSetUserTurmas") {
+    const crm = normalizeCrm(data.crm);
+    const user = crm && (await s.get(`users/${crm}`, { type: "json" }));
+    if (!user) return json({ error: "Médico não encontrado" }, 404);
+    const t = await getTurmas(s);
+    const ids = [...new Set((data.turmaIds || []).filter((id) => t.classes.some((c) => c.id === id)))];
+    await s.setJSON(`users/${crm}`, { ...user, turmaIds: ids });
+    return json({ ok: true });
+  }
+
+  // Importação em lote: pula CRMs já cadastrados e repetidos no arquivo; não sobrescreve ninguém
+  if (action === "adminImportUsers") {
+    const rows = Array.isArray(data.rows) ? data.rows.slice(0, 2000) : [];
+    const t = await getTurmas(s);
+    const { blobs } = await s.list({ prefix: "users/" });
+    const seen = new Set(blobs.map((b) => b.key.split("/")[1]));
+    const results = [];
+    let created = 0;
+    for (const r of rows) {
+      const crm = normalizeCrm(r.crm);
+      const name = String(r.name || "").trim();
+      if (!crm || !name) { results.push({ crm: r.crm || "", name, status: "erro", msg: "CRM e nome são obrigatórios" }); continue; }
+      if (seen.has(crm)) { results.push({ crm, name, status: "já cadastrado" }); continue; }
+      const ids = [];
+      let bad = null;
+      String(r.turmas || "").split("|").map((x) => x.trim()).filter(Boolean).forEach((entry) => {
+        const [courseName, className] = entry.split(">").map((x) => x.trim());
+        const course = t.courses.find((c) => norm(c.name) === norm(courseName));
+        const cls = course && t.classes.find((c) => c.courseId === course.id && norm(c.name) === norm(className));
+        if (!cls) bad = bad || `turma não encontrada: ${entry}`;
+        else ids.push(cls.id);
+      });
+      if (bad) { results.push({ crm, name, status: "erro", msg: bad }); continue; }
+      await s.setJSON(`users/${crm}`, { name, email: "", password: null, mustChange: false, turmaIds: [...new Set(ids)] });
+      seen.add(crm);
+      created++;
+      results.push({ crm, name, status: "cadastrado" });
+    }
+    return json({ created, results });
   }
 
   // Reset pelo admin: senha provisória = CRM + "#10"; o médico troca no próximo login
@@ -478,18 +596,22 @@ export default async (req) => {
   }
 
   if (action === "adminUsers") {
+    const t = await getTurmas(s);
     const { blobs } = await s.list({ prefix: "users/" });
     const users = [];
     for (const b of blobs) {
       const u = await s.get(b.key, { type: "json" });
+      const turmaIds = u.turmaIds || [];
       users.push({
         crm: b.key.split("/")[1],
         name: u.name,
         email: u.email || "",
         status: !u.password ? "primeiro acesso pendente" : u.mustChange ? "senha provisória" : "ativo",
+        turmaIds,
+        turmas: turmaIds.map((id) => turmaLabel(t, id)).filter(Boolean),
       });
     }
-    return json({ users });
+    return json({ users, turmas: t });
   }
 
   return json({ error: "Ação desconhecida" }, 400);

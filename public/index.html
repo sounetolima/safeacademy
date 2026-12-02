@@ -140,13 +140,41 @@
         </form>
       </div>
       <div class="card">
+        <h2>Cursos e turmas</h2>
+        <p class="muted small">Cada turma pertence a um curso. Um médico pode estar em mais de uma turma.</p>
+        <form id="form-course" class="inline-form">
+          <input name="name" placeholder="Nome do curso" required>
+          <button type="submit">+ Curso</button>
+        </form>
+        <form id="form-turma" class="inline-form">
+          <select name="courseId" id="turma-course" required></select>
+          <input name="name" placeholder="Nome da turma" required>
+          <button type="submit">+ Turma</button>
+        </form>
+        <p class="error" id="turma-msg"></p>
+        <div id="turma-list"></div>
+      </div>
+      <div class="card">
+        <h2>Importar e exportar médicos</h2>
+        <p class="muted small">Baixe o modelo, preencha no Excel (salve como CSV separado por ponto e vírgula) e importe. CRMs já cadastrados são pulados, sem duplicar. Em Turmas, use o formato <strong>Curso &gt; Turma</strong>, separando várias com <strong>|</strong>.</p>
+        <div class="row-inline">
+          <button class="ghost" id="download-template">Baixar modelo</button>
+          <button class="ghost" id="export-users">Exportar médicos</button>
+        </div>
+        <div class="row-inline" style="margin-top:12px">
+          <input type="file" id="import-file" accept=".csv,text/csv">
+          <button id="import-run">Importar</button>
+        </div>
+        <div id="import-result" class="small"></div>
+      </div>
+      <div class="card">
         <div class="row-inline between">
           <h2>Médicos cadastrados</h2>
           <button class="ghost" id="refresh-users">Atualizar</button>
         </div>
         <div class="table-wrap">
           <table id="users-table">
-            <thead><tr><th>CRM</th><th>Nome</th><th>E-mail</th><th>Situação</th><th></th></tr></thead>
+            <thead><tr><th>CRM</th><th>Nome</th><th>E-mail</th><th>Situação</th><th>Turmas</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
         </div>

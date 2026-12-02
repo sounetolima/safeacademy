@@ -774,14 +774,27 @@ $("#form-create").addEventListener("submit", async (e) => {
 });
 
 // Lista de médicos com reset de senha pelo admin (senha provisória CRM#10)
+let turmasData = { courses: [], classes: [] };
+let usersData = [];
+
 async function loadUsers() {
   const r = await api("adminUsers");
+  usersData = r.users;
+  turmasData = r.turmas;
+  renderTurmas();
+  renderUsers();
+}
+
+function renderUsers() {
   const tbody = $("#users-table tbody");
   tbody.innerHTML = "";
-  if (!r.users.length) tbody.innerHTML = `<tr><td colspan="5" class="muted">Nenhum médico cadastrado.</td></tr>`;
-  r.users.forEach((u) => {
+  if (!usersData.length) tbody.innerHTML = `<tr><td colspan="6" class="muted">Nenhum médico cadastrado.</td></tr>`;
+  usersData.forEach((u) => {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td>${esc(u.crm)}</td><td>${esc(u.name)}</td><td>${esc(u.email || "—")}</td><td>${esc(u.status)}</td><td><button class="ghost" data-reset>Redefinir senha</button></td>`;
+    tr.innerHTML = `<td>${esc(u.crm)}</td><td>${esc(u.name)}</td><td>${esc(u.email || "—")}</td><td>${esc(u.status)}</td>
+      <td>${u.turmas.length ? u.turmas.map(esc).join("<br>") : "<span class='muted'>—</span>"}</td>
+      <td><button class="ghost" data-turmas>Turmas</button> <button class="ghost" data-reset>Redefinir senha</button></td>`;
+    tr.querySelector("[data-turmas]").onclick = () => openTurmaPicker(u, tr);
     confirmTwice(tr.querySelector("[data-reset]"), "Confirmar redefinição", async () => {
       const res = await api("adminResetUser", { crm: u.crm });
       alert(`Senha provisória de ${u.name}: ${res.provisional}\n\nO médico entra com o CRM e essa senha e cria o e-mail e a nova senha.`);
@@ -790,6 +803,116 @@ async function loadUsers() {
     tbody.append(tr);
   });
 }
+
+// Escolha de turmas de um médico (checkboxes agrupados por curso)
+function openTurmaPicker(u, tr) {
+  const next = tr.nextElementSibling;
+  if (next && next.dataset.picker) { next.remove(); return; }
+  const row = document.createElement("tr");
+  row.dataset.picker = "1";
+  const boxes = turmasData.courses.map((c) => {
+    const list = turmasData.classes.filter((x) => x.courseId === c.id);
+    return `<div><strong>${esc(c.name)}</strong><br>` +
+      (list.length ? list.map((x) => `<label class="opt"><input type="checkbox" value="${x.id}" ${u.turmaIds.includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("") : "<span class='muted'>sem turmas</span>") +
+      `</div>`;
+  }).join("") || "<span class='muted'>Crie cursos e turmas acima.</span>";
+  row.innerHTML = `<td colspan="6"><div class="card">${boxes}<div class="row-inline end"><button type="button" data-save-turmas>Salvar turmas</button></div></div></td>`;
+  row.querySelector("[data-save-turmas]").onclick = async () => {
+    const turmaIds = Array.from(row.querySelectorAll("input[type=checkbox]:checked")).map((i) => i.value);
+    try { await api("adminSetUserTurmas", { crm: u.crm, turmaIds }); loadUsers(); }
+    catch (err) { alert(err.message); }
+  };
+  tr.after(row);
+}
+
+function renderTurmas() {
+  const sel = $("#turma-course");
+  sel.innerHTML = turmasData.courses.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("") || `<option value="">Crie um curso primeiro</option>`;
+  const box = $("#turma-list");
+  box.innerHTML = turmasData.courses.map((c) => {
+    const list = turmasData.classes.filter((x) => x.courseId === c.id);
+    return `<div class="lrow"><strong>${esc(c.name)}</strong>
+      <button class="ghost" data-edit-course="${c.id}">editar</button>
+      <button class="danger" data-del-course="${c.id}">excluir curso</button><br>
+      ${list.map((x) => `<span class="step">${esc(x.name)}
+        <button class="ghost" data-del-turma="${x.id}" title="Excluir turma">×</button></span>`).join(" ") || "<span class='muted'>sem turmas</span>"}
+    </div>`;
+  }).join("") || `<p class="muted">Nenhum curso cadastrado.</p>`;
+  box.querySelectorAll("[data-edit-course]").forEach((b) => b.onclick = async () => {
+    const c = turmasData.courses.find((x) => x.id === b.dataset.editCourse);
+    const name = prompt("Nome do curso:", c.name);
+    if (!name) return;
+    try { const r = await api("adminSaveCourse", { id: c.id, name }); turmasData = r.turmas; renderTurmas(); renderUsers(); }
+    catch (err) { alert(err.message); }
+  });
+  box.querySelectorAll("[data-del-course]").forEach((b) => confirmTwice(b, "Confirmar exclusão do curso", async () => {
+    const r = await api("adminDeleteCourse", { id: b.dataset.delCourse });
+    turmasData = r.turmas; loadUsers();
+  }));
+  box.querySelectorAll("[data-del-turma]").forEach((b) => confirmTwice(b, "Confirmar?", async () => {
+    const r = await api("adminDeleteTurma", { id: b.dataset.delTurma });
+    turmasData = r.turmas; loadUsers();
+  }));
+}
+
+$("#form-course").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try { const r = await api("adminSaveCourse", { name: new FormData(e.target).get("name") }); turmasData = r.turmas; e.target.reset(); renderTurmas(); $("#turma-msg").textContent = ""; }
+  catch (err) { $("#turma-msg").textContent = err.message; }
+});
+$("#form-turma").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try {
+    const r = await api("adminSaveTurma", { name: f.get("name"), courseId: f.get("courseId") });
+    turmasData = r.turmas; e.target.elements.name.value = ""; renderTurmas(); renderUsers(); $("#turma-msg").textContent = "";
+  } catch (err) { $("#turma-msg").textContent = err.message; }
+});
+
+// CSV: separador ponto e vírgula, com BOM para o Excel abrir em português
+function parseCsv(text) {
+  const rows = [];
+  let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') q = false;
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ";") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+const TEMPLATE_HEADER = ["CRM", "Nome", "Turmas"];
+$("#download-template").addEventListener("click", () => {
+  const first = turmasData.classes[0];
+  const course = first && turmasData.courses.find((c) => c.id === first.courseId);
+  const example = first && course ? `${course.name} > ${first.name}` : "Curso > Turma";
+  downloadCsv("modelo-medicos.csv", [TEMPLATE_HEADER, ["12345", "Nome do médico", example]]);
+});
+$("#export-users").addEventListener("click", () => {
+  downloadCsv("medicos.csv", [TEMPLATE_HEADER, ...usersData.map((u) => [u.crm, u.name, u.turmas.join(" | ")])]);
+});
+$("#import-run").addEventListener("click", async () => {
+  const file = $("#import-file").files[0];
+  const out = $("#import-result");
+  if (!file) { out.textContent = "Escolha o arquivo CSV."; return; }
+  const rows = parseCsv(await file.text());
+  const header = rows.shift().map((h) => h.trim().toLowerCase());
+  const idx = { crm: header.indexOf("crm"), name: header.indexOf("nome"), turmas: header.indexOf("turmas") };
+  if (idx.crm < 0 || idx.name < 0) { out.textContent = "O arquivo precisa das colunas CRM e Nome."; return; }
+  const data = rows.map((r) => ({ crm: r[idx.crm], name: r[idx.name], turmas: idx.turmas >= 0 ? r[idx.turmas] : "" }));
+  try {
+    const r = await api("adminImportUsers", { rows: data });
+    const lines = r.results.map((x) => `${x.crm || "—"} · ${x.name || ""}: ${x.status}${x.msg ? " (" + x.msg + ")" : ""}`);
+    out.innerHTML = `<strong>${r.created} cadastrado(s).</strong><br>${lines.map(esc).join("<br>")}`;
+    loadUsers();
+  } catch (err) { out.textContent = err.message; }
+});
 $("#refresh-users").addEventListener("click", loadUsers);
 
 // ---------- Início ----------
