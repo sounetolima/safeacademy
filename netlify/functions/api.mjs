@@ -58,7 +58,19 @@ const emptyProgress = () => ({ watched: {}, time: {}, pre: {}, post: {}, forms: 
 
 // Cursos e turmas: cada turma pertence a um curso; o médico pode estar em várias turmas
 const EMPTY_TURMAS = { courses: [], classes: [] };
-const getTurmas = async (s) => (await s.get("turmas", { type: "json" })) || EMPTY_TURMAS;
+// Turma e curso são muitos-para-muitos: cada curso guarda seus turmaIds.
+// Dados antigos (turma com courseId) são convertidos ao ler.
+const getTurmas = async (s) => {
+  const t = (await s.get("turmas", { type: "json" })) || structuredClone(EMPTY_TURMAS);
+  t.courses.forEach((c) => { c.turmaIds ||= []; });
+  t.classes.forEach((cl) => {
+    if (!cl.courseId) return;
+    const c = t.courses.find((x) => x.id === cl.courseId);
+    if (c && !c.turmaIds.includes(cl.id)) c.turmaIds.push(cl.id);
+    delete cl.courseId;
+  });
+  return t;
+};
 const saveTurmas = (s, t) => s.setJSON("turmas", t);
 const norm = (x) => String(x ?? "").trim().toLowerCase();
 // Ao apagar curso/turma, tira a turma dos médicos que a tinham
@@ -78,8 +90,8 @@ const removeTurmasFromUsers = async (s, ids) => {
 const canSeeModule = (u, m, t) => {
   if (!u || !u.turmaIds) return true;
   if (m.courseId) {
-    const ids = t.classes.filter((c) => c.courseId === m.courseId).map((c) => c.id);
-    return u.turmaIds.some((id) => ids.includes(id));
+    const course = t.courses.find((c) => c.id === m.courseId);
+    return !!course && u.turmaIds.some((id) => course.turmaIds.includes(id));
   }
   if (!(m.turmaIds?.length)) return true;
   return m.turmaIds.some((id) => u.turmaIds.includes(id));
@@ -94,12 +106,7 @@ const studentLesson = async (s, auth, lessonId) => {
   return mod && canSeeModule(u, mod, await getTurmas(s)) ? lesson : null;
 };
 
-const turmaLabel = (t, id) => {
-  const c = t.classes.find((x) => x.id === id);
-  if (!c) return null;
-  const course = t.courses.find((x) => x.id === c.courseId);
-  return `${course ? course.name : "?"} > ${c.name}`;
-};
+const turmaLabel = (t, id) => t.classes.find((x) => x.id === id)?.name || null;
 
 // Papel do formulário do Google: "formulario" (depois do vídeo, sem nota), "pre" (antes do vídeo) ou "pos" (depois, com nota 90%)
 const isGoogleForm = (l) => l.form?.mode === "google";
@@ -648,10 +655,7 @@ export default async (req) => {
     if (catalog.modules.some((m) => m.courseId === data.id))
       return json({ error: "Este curso tem módulos. Troque o curso dos módulos ou exclua-os antes." }, 400);
     const t = await getTurmas(s);
-    const classIds = t.classes.filter((c) => c.courseId === data.id).map((c) => c.id);
     t.courses = t.courses.filter((c) => c.id !== data.id);
-    t.classes = t.classes.filter((c) => c.courseId !== data.id);
-    await removeTurmasFromUsers(s, classIds);
     await saveTurmas(s, t);
     return json({ turmas: t });
   }
@@ -660,17 +664,25 @@ export default async (req) => {
     const t = await getTurmas(s);
     const name = String(data.name || "").trim();
     if (!name) return json({ error: "Informe o nome da turma." }, 400);
-    if (!t.courses.some((c) => c.id === data.courseId)) return json({ error: "Escolha um curso." }, 400);
-    if (t.classes.some((c) => c.courseId === data.courseId && norm(c.name) === norm(name) && c.id !== data.id))
-      return json({ error: "Já existe uma turma com este nome neste curso." }, 400);
+    if (t.classes.some((c) => norm(c.name) === norm(name) && c.id !== data.id))
+      return json({ error: "Já existe uma turma com este nome." }, 400);
     if (data.id) {
       const c = t.classes.find((x) => x.id === data.id);
       if (!c) return json({ error: "Turma não encontrada" }, 404);
       c.name = name;
-      c.courseId = data.courseId;
     } else {
-      t.classes.push({ id: crypto.randomUUID(), name, courseId: data.courseId });
+      t.classes.push({ id: crypto.randomUUID(), name });
     }
+    await saveTurmas(s, t);
+    return json({ turmas: t });
+  }
+
+  // Vincula as turmas a um curso (uma turma pode estar em vários cursos)
+  if (action === "adminSetCourseTurmas") {
+    const t = await getTurmas(s);
+    const course = t.courses.find((c) => c.id === data.id);
+    if (!course) return json({ error: "Curso não encontrado" }, 404);
+    course.turmaIds = [...new Set((data.turmaIds || []).filter((id) => t.classes.some((c) => c.id === id)))];
     await saveTurmas(s, t);
     return json({ turmas: t });
   }
@@ -678,6 +690,7 @@ export default async (req) => {
   if (action === "adminDeleteTurma") {
     const t = await getTurmas(s);
     t.classes = t.classes.filter((c) => c.id !== data.id);
+    t.courses.forEach((c) => { c.turmaIds = c.turmaIds.filter((id) => id !== data.id); });
     await removeTurmasFromUsers(s, [data.id]);
     await saveTurmas(s, t);
     return json({ turmas: t });
@@ -754,7 +767,7 @@ export default async (req) => {
       String(r.turmas || "").split("|").map((x) => x.trim()).filter(Boolean).forEach((entry) => {
         const [courseName, className] = entry.split(">").map((x) => x.trim());
         const course = t.courses.find((c) => norm(c.name) === norm(courseName));
-        const cls = course && t.classes.find((c) => c.courseId === course.id && norm(c.name) === norm(className));
+        const cls = course && t.classes.find((c) => course.turmaIds.includes(c.id) && norm(c.name) === norm(className));
         if (!cls) bad = bad || `turma não encontrada: ${entry}`;
         else ids.push(cls.id);
       });

@@ -161,18 +161,18 @@
       </div>
       <div class="card">
         <h2>Cursos e turmas</h2>
-        <p class="muted small">Cada turma pertence a um curso e é a sala dos médicos. Um médico pode estar em mais de uma turma. Os módulos do curso aparecem para as turmas dele.</p>
+        <p class="muted small">Crie as turmas, marque os médicos de cada turma e depois vincule as turmas aos cursos. Um médico pode estar em várias turmas, e uma turma pode estar em vários cursos. Os módulos de um curso aparecem para as turmas vinculadas a ele.</p>
         <form id="form-course" class="inline-form">
           <input name="name" placeholder="Nome do curso" required>
           <button type="submit">+ Curso</button>
         </form>
         <form id="form-turma" class="inline-form">
-          <select name="courseId" id="turma-course" required></select>
           <input name="name" placeholder="Nome da turma" required>
           <button type="submit">+ Turma</button>
         </form>
         <p class="error" id="turma-msg"></p>
         <div id="turma-list"></div>
+        <div id="course-turmas"></div>
         <div id="turma-members"></div>
       </div>
       <div class="card">

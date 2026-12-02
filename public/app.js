@@ -504,7 +504,7 @@ function renderAdminModules() {
       <div class="meta">${m.lessons.length} aula(s) · Curso: <select data-course-sel>
         <option value="">— sem curso (visível a todos)</option>
         ${turmasData.courses.map((c) => `<option value="${c.id}" ${m.courseId === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-      </select> ${m.courseId ? `· turmas: ${turmasData.classes.filter((c) => c.courseId === m.courseId).map((c) => esc(c.name)).join(", ") || "nenhuma ainda"}` : ""}</div>
+      </select> ${m.courseId ? `· turmas: ${courseTurmas(m.courseId).map((c) => esc(c.name)).join(", ") || "nenhuma ainda"}` : ""}</div>
       <ul class="lesson-admin">
         ${m.lessons.map((l, i) => `<li>
           <span>${i + 1}. ${esc(l.title)}</span>
@@ -936,12 +936,8 @@ function openTurmaPicker(u, tr) {
   if (next && next.dataset.picker) { next.remove(); return; }
   const row = document.createElement("tr");
   row.dataset.picker = "1";
-  const boxes = turmasData.courses.map((c) => {
-    const list = turmasData.classes.filter((x) => x.courseId === c.id);
-    return `<div><strong>${esc(c.name)}</strong><br>` +
-      (list.length ? list.map((x) => `<label class="opt"><input type="checkbox" value="${x.id}" ${u.turmaIds.includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("") : "<span class='muted'>sem turmas</span>") +
-      `</div>`;
-  }).join("") || "<span class='muted'>Crie cursos e turmas acima.</span>";
+  const boxes = turmasData.classes.map((x) => `<label class="opt"><input type="checkbox" value="${x.id}" ${u.turmaIds.includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")
+    || "<span class='muted'>Crie turmas acima.</span>";
   row.innerHTML = `<td colspan="6"><div class="card">${boxes}<div class="row-inline end"><button type="button" data-save-turmas>Salvar turmas</button></div></div></td>`;
   row.querySelector("[data-save-turmas]").onclick = async () => {
     const turmaIds = Array.from(row.querySelectorAll("input[type=checkbox]:checked")).map((i) => i.value);
@@ -951,22 +947,28 @@ function openTurmaPicker(u, tr) {
   tr.after(row);
 }
 
+// Turmas vinculadas a um curso
+function courseTurmas(courseId) {
+  const c = turmasData.courses.find((x) => x.id === courseId);
+  return (c?.turmaIds || []).map((id) => turmasData.classes.find((x) => x.id === id)).filter(Boolean);
+}
+
 function renderTurmas() {
-  const sel = $("#turma-course");
-  sel.innerHTML = turmasData.courses.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("") || `<option value="">Crie um curso primeiro</option>`;
   const modSel = $("#module-course");
   if (modSel) modSel.innerHTML = turmasData.courses.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("") || `<option value="">Crie um curso primeiro</option>`;
   const box = $("#turma-list");
-  box.innerHTML = turmasData.courses.map((c) => {
-    const list = turmasData.classes.filter((x) => x.courseId === c.id);
+  box.innerHTML = `<h3>Turmas</h3>` + (turmasData.classes.map((x) => `<span class="step">${esc(x.name)}
+      <button class="ghost" data-members="${x.id}" title="Escolher médicos">médicos</button>
+      <button class="danger" data-del-turma="${x.id}" title="Excluir turma">×</button></span>`).join(" ") || "<p class='muted'>Nenhuma turma cadastrada.</p>")
+    + `<h3 style="margin-top:14px">Cursos</h3>` + (turmasData.courses.map((c) => {
+    const list = courseTurmas(c.id);
     return `<div class="lrow"><strong>${esc(c.name)}</strong>
+      <button class="ghost" data-course-turmas="${c.id}">vincular turmas</button>
       <button class="ghost" data-edit-course="${c.id}">editar</button>
       <button class="danger" data-del-course="${c.id}">excluir curso</button><br>
-      ${list.map((x) => `<span class="step">${esc(x.name)}
-        <button class="ghost" data-members="${x.id}" title="Escolher médicos">médicos</button>
-        <button class="ghost" data-del-turma="${x.id}" title="Excluir turma">×</button></span>`).join(" ") || "<span class='muted'>sem turmas</span>"}
+      ${list.map((x) => `<span class="step">${esc(x.name)}</span>`).join(" ") || "<span class='muted'>sem turmas vinculadas</span>"}
     </div>`;
-  }).join("") || `<p class="muted">Nenhum curso cadastrado.</p>`;
+  }).join("") || `<p class="muted">Nenhum curso cadastrado.</p>`);
   box.querySelectorAll("[data-edit-course]").forEach((b) => b.onclick = async () => {
     const c = turmasData.courses.find((x) => x.id === b.dataset.editCourse);
     const name = prompt("Nome do curso:", c.name);
@@ -974,28 +976,53 @@ function renderTurmas() {
     try { const r = await api("adminSaveCourse", { id: c.id, name }); turmasData = r.turmas; renderTurmas(); renderUsers(); }
     catch (err) { alert(err.message); }
   });
+  box.querySelectorAll("[data-course-turmas]").forEach((b) => b.onclick = () => openCourseTurmas(b.dataset.courseTurmas));
   box.querySelectorAll("[data-del-course]").forEach((b) => confirmTwice(b, "Confirmar exclusão do curso", async () => {
-    const r = await api("adminDeleteCourse", { id: b.dataset.delCourse });
-    turmasData = r.turmas; loadUsers();
+    try { const r = await api("adminDeleteCourse", { id: b.dataset.delCourse }); turmasData = r.turmas; loadUsers(); }
+    catch (err) { alert(err.message); }
   }));
-  box.querySelectorAll("[data-members]").forEach((b) => b.onclick = () => openTurmaMembers(b.dataset.members));
   box.querySelectorAll("[data-del-turma]").forEach((b) => confirmTwice(b, "Confirmar?", async () => {
     const r = await api("adminDeleteTurma", { id: b.dataset.delTurma });
-    turmasData = r.turmas; loadUsers();
+    turmasData = r.turmas; $("#turma-members").innerHTML = ""; $("#course-turmas").innerHTML = ""; loadUsers();
   }));
 }
+
+// Escolha das turmas de um curso (uma turma pode estar em vários cursos)
+function openCourseTurmas(courseId) {
+  const course = turmasData.courses.find((c) => c.id === courseId);
+  const box = $("#course-turmas");
+  if (!course) { box.innerHTML = ""; return; }
+  const linked = new Set(course.turmaIds || []);
+  const rows = turmasData.classes.map((x) => `<label class="opt"><input type="checkbox" value="${x.id}" ${linked.has(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")
+    || "<span class='muted'>Crie turmas primeiro.</span>";
+  box.innerHTML = `<div class="card">
+    <h2>Turmas do curso ${esc(course.name)}</h2>
+    <p class="muted small">Marque as turmas que fazem este curso. Os módulos do curso aparecem para os médicos dessas turmas.</p>
+    <div class="members-list">${rows}</div>
+    <div class="row-inline end"><button type="button" data-save-course-turmas>Salvar</button> <button type="button" class="ghost" data-close-course-turmas>Fechar</button></div>
+  </div>`;
+  box.querySelector("[data-close-course-turmas]").onclick = () => { box.innerHTML = ""; };
+  box.querySelector("[data-save-course-turmas]").onclick = async () => {
+    const turmaIds = Array.from(box.querySelectorAll("input:checked")).map((i) => i.value);
+    try {
+      const r = await api("adminSetCourseTurmas", { id: courseId, turmaIds });
+      turmasData = r.turmas; renderTurmas(); openCourseTurmas(courseId); renderAdminModulesSafe();
+    } catch (err) { alert(err.message); }
+  };
+}
+
+function renderAdminModulesSafe() { if (catalog && catalog.modules) renderAdminModules(); }
 
 // Seleção em lote: marca os médicos que entram na turma (desmarcados saem)
 function openTurmaMembers(turmaId) {
   const turma = turmasData.classes.find((c) => c.id === turmaId);
-  const course = turma && turmasData.courses.find((c) => c.id === turma.courseId);
   const box = $("#turma-members");
   if (!turma) { box.innerHTML = ""; return; }
   const members = new Set(usersData.filter((u) => u.turmaIds.includes(turmaId)).map((u) => u.crm));
   const rows = usersData.map((u) => `<label class="opt"><input type="checkbox" value="${esc(u.crm)}" ${members.has(u.crm) ? "checked" : ""}> ${esc(u.name)} <span class="muted">CRM ${esc(u.crm)}</span></label>`).join("")
     || "<span class='muted'>Nenhum médico cadastrado.</span>";
   box.innerHTML = `<div class="card">
-    <h2>${esc(course ? course.name : "")} › ${esc(turma.name)}</h2>
+    <h2>Médicos da turma ${esc(turma.name)}</h2>
     <p class="muted small">Marque os médicos desta turma. Desmarcados saem da turma.</p>
     <div class="row-inline"><button type="button" class="ghost" data-all>Selecionar todos</button> <button type="button" class="ghost" data-none>Limpar</button></div>
     <div class="members-list">${rows}</div>
@@ -1024,7 +1051,7 @@ $("#form-turma").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   try {
-    const r = await api("adminSaveTurma", { name: f.get("name"), courseId: f.get("courseId") });
+    const r = await api("adminSaveTurma", { name: f.get("name") });
     turmasData = r.turmas; e.target.elements.name.value = ""; renderTurmas(); renderUsers(); $("#turma-msg").textContent = "";
   } catch (err) { $("#turma-msg").textContent = err.message; }
 });
@@ -1049,9 +1076,9 @@ function parseCsv(text) {
 }
 const TEMPLATE_HEADER = ["CRM", "Nome", "Turmas"];
 $("#download-template").addEventListener("click", () => {
-  const first = turmasData.classes[0];
-  const course = first && turmasData.courses.find((c) => c.id === first.courseId);
-  const example = first && course ? `${course.name} > ${first.name}` : "Curso > Turma";
+  const course = turmasData.courses.find((c) => c.turmaIds?.length);
+  const first = course && turmasData.classes.find((x) => x.id === course.turmaIds[0]);
+  const example = course && first ? `${course.name} > ${first.name}` : "Curso > Turma";
   downloadCsv("modelo-medicos.csv", [TEMPLATE_HEADER, ["12345", "Nome do médico", example]]);
 });
 $("#export-users").addEventListener("click", () => {
