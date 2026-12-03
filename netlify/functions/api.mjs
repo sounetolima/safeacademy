@@ -17,14 +17,17 @@ const json = (body, status = 200) =>
 // ---------- Senhas e sessão ----------
 const tokenHash = (t) => crypto.createHash("sha256").update(t).digest("hex");
 
-// E-mail pelo Resend (variáveis RESEND_API_KEY e MAIL_FROM no Netlify)
-const sendMail = async (to, subject, html) => {
-  const key = process.env.RESEND_API_KEY;
+// E-mail pelo Brevo (variáveis BREVO_API_KEY e MAIL_FROM no Netlify, ex.: "Nome <email@verificado>")
+const sendMail = async (to, subject, htmlContent) => {
+  const key = process.env.BREVO_API_KEY;
   if (!key) throw new Error("O envio de e-mail ainda não está configurado. Avise a administração.");
-  const res = await fetch("https://api.resend.com/emails", {
+  const from = process.env.MAIL_FROM || "";
+  const m = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+  const sender = m ? { name: m[1] || "Academy CONSTAT", email: m[2] } : { name: "Academy CONSTAT", email: from };
+  const res = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
-    headers: { authorization: "Bearer " + key, "content-type": "application/json" },
-    body: JSON.stringify({ from: process.env.MAIL_FROM || "SAFE Academy <onboarding@resend.dev>", to: [to], subject, html }),
+    headers: { "api-key": key, "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ sender, to: [{ email: to }], subject, htmlContent }),
   });
   if (!res.ok) throw new Error("Não consegui enviar o e-mail agora. Tente de novo em instantes.");
 };
