@@ -29,7 +29,7 @@ const sendMail = async (to, subject, htmlContent) => {
     headers: { "api-key": key, "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({ sender, to: [{ email: to }], subject, htmlContent }),
   });
-  if (!res.ok) throw new Error("Não consegui enviar o e-mail agora. Tente de novo em instantes.");
+  if (!res.ok) throw new Error("Não consegui enviar o e-mail agora. Tente de novo em instantes. [debug " + res.status + ": " + (await res.text()).slice(0, 300) + "]");
 };
 
 const hashPassword = (pw, salt = crypto.randomBytes(16).toString("hex")) =>
