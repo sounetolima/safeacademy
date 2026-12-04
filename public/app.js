@@ -5,9 +5,9 @@ const HEARTBEAT_MS = 15000;
 
 // Duas entradas separadas: "/" para os médicos e "/admin" para os administradores
 const ADMIN_PAGE = /\/admin\/?$/.test(location.pathname);
-let session = JSON.parse(sessionStorage.getItem("session") || "null");
+let session = JSON.parse(localStorage.getItem("session") || "null");
 // Cada página só retoma a sessão do seu tipo de usuário
-if (session && (session.role === "admin") !== ADMIN_PAGE) { session = null; sessionStorage.removeItem("session"); }
+if (session && (session.role === "admin") !== ADMIN_PAGE) { session = null; localStorage.removeItem("session"); }
 let catalog = { modules: [] };
 let progress = { watched: {}, time: {}, pre: {}, post: {}, forms: {} };
 let current = { moduleId: null, lessonId: null, timer: null };
@@ -36,7 +36,7 @@ async function api(action, data = {}) {
 function logout() {
   stopHeartbeat();
   session = null;
-  sessionStorage.removeItem("session");
+  localStorage.removeItem("session");
   show("view-login");
 }
 
@@ -70,7 +70,7 @@ $("#form-login").addEventListener("submit", async (e) => {
       return;
     }
     session = { token: r.token, role: "user", name: r.name };
-    sessionStorage.setItem("session", JSON.stringify(session));
+    localStorage.setItem("session", JSON.stringify(session));
     await enterUser();
   } catch (err) { $("#login-error").textContent = err.message; }
 });
@@ -126,7 +126,7 @@ $("#form-first").addEventListener("submit", async (e) => {
       newPassword: f.get("newPassword"),
     });
     session = { token: r.token, role: "user", name: r.name };
-    sessionStorage.setItem("session", JSON.stringify(session));
+    localStorage.setItem("session", JSON.stringify(session));
     await enterUser();
   } catch (err) { $("#first-error").textContent = err.message; }
 });
@@ -138,7 +138,7 @@ $("#form-admin").addEventListener("submit", async (e) => {
     const f = new FormData(e.target);
     const r = await api("adminLogin", { email: f.get("email") || "", password: f.get("password") });
     session = { token: r.token, role: "admin", email: r.email || "" };
-    sessionStorage.setItem("session", JSON.stringify(session));
+    localStorage.setItem("session", JSON.stringify(session));
     await enterAdmin();
   } catch (err) { $("#admin-error").textContent = err.message; }
 });
@@ -321,15 +321,35 @@ function addGoogleFormActions(actions, l) {
 function startHeartbeat(card, l) {
   stopHeartbeat();
   current.lessonId = l.id;
+  let busy = false;   // não deixa duas chamadas se sobreporem (evita perder tempo)
+  let fails = 0;
   current.timer = setInterval(async () => {
-    if (document.visibilityState !== "visible") return;
+    if (busy || document.visibilityState !== "visible") return;
+    busy = true;
     try {
       const r = await api("heartbeat", { lessonId: l.id, seconds: HEARTBEAT_MS / 1000 });
       progress = r.progress;
+      fails = 0;
+      setTimeLoss(card, false);
       if (progress.watched[l.id]) { stopHeartbeat(); }
       renderLessonSteps(card, l);
-    } catch (_) { /* rede ou sessão: tenta de novo no próximo ciclo */ }
+    } catch (err) {
+      // conexão ou erro do servidor: avisa depois de 3 falhas seguidas, em vez de ignorar
+      if (++fails >= 3) setTimeLoss(card, true, err.message);
+    } finally { busy = false; }
   }, HEARTBEAT_MS);
+}
+
+function setTimeLoss(card, on, msg) {
+  let box = card.querySelector("[data-timeloss]");
+  if (!on) { if (box) box.remove(); return; }
+  if (!box) {
+    box = document.createElement("p");
+    box.dataset.timeloss = "1";
+    box.className = "error small";
+    card.querySelector("[data-steps]").after(box);
+  }
+  box.textContent = "Não consegui registrar seu tempo de aula. Verifique a conexão e continue assistindo; ele será contado quando voltar. " + (msg && msg !== "Erro inesperado" ? "(" + msg + ")" : "");
 }
 
 function stopHeartbeat() {
@@ -1167,7 +1187,7 @@ $("#form-reset").addEventListener("submit", async (e) => {
 const resetParam = new URLSearchParams(location.search).get("reset");
 let resetToken = resetParam;
 if (resetParam) {
-  session = null; sessionStorage.removeItem("session");
+  session = null; localStorage.removeItem("session");
   show("view-login");
   showLoginPanel("form-reset");
 }
