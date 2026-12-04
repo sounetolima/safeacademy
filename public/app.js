@@ -168,6 +168,20 @@ const postRequiredC = (l) => !!l.quiz || (isGoogleForm(l) && l.form.role === "po
 const lessonDone = (l) =>
   preDoneC(l) && !!progress.watched[l.id] && (!l.form || !!progress.forms[l.id]) && (!postRequiredC(l) || !!progress.post[l.id]?.passed);
 
+
+// Status da nota do pós-teste (site ou Forms com nota): aprovado / reprovado / aguardando / pendente
+function postStatus(l) {
+  const post = progress.post[l.id];
+  const formDone = !!progress.forms[l.id];
+  if (post?.passed) return { cls: "ok", label: `aprovado (${Math.round(post.bestScore * 100)}%)` };
+  if (post?.attempts) {
+    const extra = l.quiz ? ` · ${post.attempts}/3 tentativas` : "";
+    return { cls: "bad", label: `reprovado (${Math.round(post.bestScore * 100)}%)${extra}` };
+  }
+  if (isGoogleForm(l) && l.form.role === "pos" && formDone) return { cls: "wait", label: "aguardando nota" };
+  return { cls: "", label: "pendente" };
+}
+
 const moduleStats = (m) => {
   const done = m.lessons.filter(lessonDone).length;
   return { done, total: m.lessons.length, pct: m.lessons.length ? Math.round((done / m.lessons.length) * 100) : 0 };
@@ -183,6 +197,7 @@ function renderModules() {
   $("#progress-fill").style.width = pct + "%";
   $("#progress-text").textContent = pct + "% concluído";
 
+  renderMyGrades();
   catalog.modules.forEach((m) => {
     const st = moduleStats(m);
     const card = document.createElement("div");
@@ -262,8 +277,8 @@ function renderLessonSteps(card, l) {
   steps.push(`<span class="step ${watched ? "ok" : ""}">Aula ${watched ? "assistida" : `${Math.min(Math.floor(spent / 60), l.minWatchMinutes || 0)}/${l.minWatchMinutes || 0} min`}</span>`);
   if (role === "formulario") steps.push(`<span class="step ${formDone ? "ok" : ""}">Formulário ${formDone ? "enviado" : "pendente"}</span>`);
   if (l.form?.mode === "internal") steps.push(`<span class="step ${formDone ? "ok" : ""}">Formulário ${formDone ? "enviado" : "pendente"}</span>`);
-  if (role === "pos") steps.push(`<span class="step ${passed ? "ok" : ""}">Pós-teste (formulário) ${passed ? "aprovado" : formDone ? "aguardando correção" : "pendente"}</span>`);
-  if (l.quiz) steps.push(`<span class="step ${passed ? "ok" : ""}">Pós-teste ${passed ? "aprovado" : post ? `${post.attempts}/3 tentativas` : "pendente"}</span>`);
+  if (role === "pos") { const st = postStatus(l); steps.push(`<span class="step ${st.cls}">Pós-teste (formulário) ${st.label}</span>`); }
+  if (l.quiz) { const st = postStatus(l); steps.push(`<span class="step ${st.cls}">Pós-teste ${st.label}</span>`); }
   card.querySelector("[data-steps]").innerHTML = steps.join("");
   card.querySelector(".badge").className = "badge " + (lessonDone(l) ? "done" : "");
   card.querySelector(".badge").textContent = lessonDone(l) ? "Concluída" : "Em andamento";
@@ -811,7 +826,7 @@ async function loadReport() {
         Tempo: ${l.watchedMinutes} min${l.requiredMinutes ? ` (mín. ${l.requiredMinutes})` : ""} ·
         ${l.watched ? "aula concluída" : "aula pendente"}${l.watchedAt ? " em " + new Date(l.watchedAt).toLocaleString("pt-BR") : ""}<br>
         Formulário: ${esc(l.form)}${l.formScore ? ` · Nota: ${l.formScore.score}/${l.formScore.max}${l.formScore.pending ? ` (${l.formScore.pending} livre(s) sem nota)` : ""}` : ""} · Pré: ${l.pre !== null ? Math.round(l.pre * 100) + "%" : "—"} ·
-        Pós: ${l.postPassed ? "aprovado" : l.postAttempts ? `reprovado (${l.postAttempts})` : "—"}
+        Pós: ${l.postPassed ? `<span class="step ok">aprovado</span>` : l.postAttempts ? `<span class="step bad">reprovado (${l.postAttempts})</span>` : "—"}
         ${(l.formRole === "pre" || l.formRole === "pos") && l.form === "respondido"
           ? ` <button class="ghost" data-score="${esc(u.crm)}|${esc(l.lessonId)}">Lançar nota do formulário</button>` : ""}
       </div>`).join("") || "<span class='muted'>sem aulas</span>";
@@ -1213,4 +1228,22 @@ if (resetParam) {
   (session.role === "admin" ? enterAdmin() : enterUser()).catch(() => logout());
 } else {
   show("view-login");
+}
+
+// Minhas notas: todas as aulas com pós-teste (site ou Forms com nota)
+function renderMyGrades() {
+  let box = $("#my-grades");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "my-grades";
+    box.className = "card";
+    $("#module-grid").after(box);
+  }
+  const rows = catalog.modules.flatMap((m) => m.lessons.filter((l) => l.quiz || (isGoogleForm(l) && l.form.role === "pos"))
+    .map((l) => ({ module: m.title, lesson: l.title, st: postStatus(l) })));
+  if (!rows.length) { box.innerHTML = ""; box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  box.innerHTML = `<h2>Minhas notas</h2>` + rows.map((r) =>
+    `<div class="grade-row"><span><strong>${esc(r.lesson)}</strong> <span class="muted">${esc(r.module)}</span></span>
+     <span class="step ${r.st.cls}">${esc(r.st.label)}</span></div>`).join("");
 }

@@ -133,3 +133,8 @@ select { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px
 
 .linkbtn { background: none; border: 0; color: var(--accent, #0EA5E9); padding: 8px 0; margin-top: 8px; cursor: pointer; font-size: 14px; }
 .linkbtn:hover { text-decoration: underline; }
+
+/* Notas: aprovado verde, reprovado vermelho, aguardando nota âmbar */
+.step.bad { border-color: var(--danger); color: var(--danger); }
+.step.wait { border-color: #D97706; color: #B45309; }
+.grade-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
